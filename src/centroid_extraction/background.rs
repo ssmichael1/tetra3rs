@@ -143,6 +143,123 @@ fn for_each_sample(
     }
 }
 
+/// The raw frame behind a detection image: `pixels` is `width` wide and
+/// detection pixel `(x, y)` covers the `bin × bin` raw pixels at
+/// `(x·bin, y·bin)`.
+#[derive(Clone, Copy)]
+pub(super) struct RawFrame<'a> {
+    pub pixels: &'a [f32],
+    pub width: usize,
+    pub bin: usize,
+    /// White-noise σ of the detection image per unit raw-pixel σ.
+    pub noise_gain: f32,
+    /// The level the frame may be clipped at (see [`black_level`]).
+    pub black_level: f32,
+}
+
+/// A block is black-clipped when at least one in this many of its raw
+/// samples sits on the frame's black level: a clip about 1.5σ below the
+/// block's background, where the effect on the threshold starts.
+const CLIP_TIE_DIVISOR: usize = 16;
+
+/// Inverse of the standard normal CDF (Acklam's rational approximation,
+/// relative error below 1.2e-9) for `0 < p < 1`.
+fn inv_norm_cdf(p: f64) -> f64 {
+    const A: [f64; 6] = [
+        -3.969683028665376e+01,
+        2.209460984245205e+02,
+        -2.759285104469687e+02,
+        1.38357751867269e+02,
+        -3.066479806614716e+01,
+        2.506628277459239e+00,
+    ];
+    const B: [f64; 5] = [
+        -5.447609879822406e+01,
+        1.615858368580409e+02,
+        -1.556989798598866e+02,
+        6.680131188771972e+01,
+        -1.328068155288572e+01,
+    ];
+    const C: [f64; 6] = [
+        -7.784894002430293e-03,
+        -3.223964580411365e-01,
+        -2.400758277161838e+00,
+        -2.549732539343734e+00,
+        4.374664141464968e+00,
+        2.938163982698783e+00,
+    ];
+    const D: [f64; 4] = [
+        7.784695709041462e-03,
+        3.224671290700398e-01,
+        2.445134137142996e+00,
+        3.754408661907416e+00,
+    ];
+    let tail = |q: f64| {
+        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    };
+    if p < 0.02425 {
+        tail((-2.0 * p.ln()).sqrt())
+    } else if p > 1.0 - 0.02425 {
+        -tail((-2.0 * (1.0 - p).ln()).sqrt())
+    } else {
+        let q = p - 0.5;
+        let r = q * q;
+        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
+            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
+    }
+}
+
+/// Noise σ of the pixels behind a black clip, from `offsets`: raw samples
+/// of the clipped blocks minus the black level (so `0` is "at the clip").
+///
+/// What is left above the clip is the upper part of the noise
+/// distribution, and two points of its CDF give the width: the fractions
+/// of all samples at or below the lower quartile and the median of the
+/// samples above the clip. When those are one value (noise of a count or
+/// two), the second point is the next value up, provided it is part of the
+/// noise and not of the star tail — it must hold more samples than lie
+/// above it. Only failing that is the pile at the clip itself used as a
+/// point: on real sensors it holds more than the Gaussian tail it
+/// replaces. Counting "at or below" a sample value makes
+/// the points exact for integer data as well (each is the CDF at that
+/// value's upper bin edge, and the half-count cancels in the difference).
+/// Stars only add samples at the top, which widens the estimate — the
+/// safe direction.
+///
+/// `None` when the samples above the clip sit on a single value: the
+/// noise is then under a count and the quantization floor covers it.
+pub(super) fn clipped_noise_sigma(offsets: &mut [f32]) -> Option<f32> {
+    let n = offsets.len();
+    let at_clip = offsets.iter().filter(|&&d| d <= 0.0).count();
+    let above = n - at_clip;
+    if at_clip == 0 || above == 0 {
+        return None;
+    }
+    let (_, &mut v0, _) = offsets.select_nth_unstable_by(at_clip + above / 4, f32::total_cmp);
+    let (_, &mut median, _) = offsets.select_nth_unstable_by(at_clip + above / 2, f32::total_cmp);
+    let at_or_below = |v: f32| offsets.iter().filter(|&&d| d <= v).count();
+    let next_up = || {
+        let v = offsets
+            .iter()
+            .copied()
+            .filter(|&d| d > v0)
+            .reduce(f32::min)?;
+        let (below, upto) = (at_or_below(v0), at_or_below(v));
+        (upto - below > n - upto).then_some(v)
+    };
+    let ((v0, c0), v1) = match if median > v0 { Some(median) } else { next_up() } {
+        Some(v1) => ((v0, at_or_below(v0)), v1),
+        None => ((0.0, at_clip), v0),
+    };
+    let c1 = at_or_below(v1);
+    if c1 == n {
+        return None;
+    }
+    let z = |count: usize| inv_norm_cdf(count as f64 / n as f64);
+    Some(((v1 - v0) as f64 / (z(c1) - z(c0))) as f32)
+}
+
 /// Background level and noise of an image, on a block grid.
 pub(super) struct BlockStats {
     /// Block-median background level.
@@ -176,11 +293,29 @@ impl BlockStats {
     /// over 3×3 blocks, then floored at half the global value and at
     /// `sigma_floor` (see [`quantization_step`]).
     ///
+    /// **Black clipping.** Where the sensor's black level cuts the noise
+    /// off from below, the background is a pile of pixels at the clip
+    /// level plus the upper tail of the noise. No spread measured from
+    /// that says what a threshold needs: the smoothed background has a
+    /// long upper tail (noise peaks survive, the troughs that would cancel
+    /// them do not), and a star lifts its pixels clear of the clip, where
+    /// they carry the full noise. So with `raw` given, blocks whose raw
+    /// samples pile up on the frame's black level are floored at the σ of the
+    /// distribution behind the clip (see [`clipped_noise_sigma`]), scaled
+    /// to the detection image.
+    ///
     /// Non-finite samples are skipped; a block with none takes its
     /// neighbours' level. A `block` larger than the image is one block the
     /// size of the image (the subsample spacing follows the block size, so
     /// an oversized block would otherwise be sampled at a single pixel).
-    pub(super) fn measure(s: &[f32], w: usize, h: usize, block: usize, sigma_floor: f32) -> Self {
+    pub(super) fn measure(
+        s: &[f32],
+        w: usize,
+        h: usize,
+        block: usize,
+        sigma_floor: f32,
+        raw: Option<RawFrame<'_>>,
+    ) -> Self {
         let block = block.clamp(1, w.max(h));
         let nx = w.div_ceil(block);
         let ny = h.div_ceil(block);
@@ -207,8 +342,13 @@ impl BlockStats {
         let mut level = BlockGrid::new(grid, nx, ny, block, w);
 
         // ── Pass 2: residual median and lower-half RMS ──
-        let rows: Vec<Vec<(f32, f32)>> = par::map_indices(ny, |by| {
+        // Per block: level correction, σ, and — for a black-clipped block —
+        // its raw samples as offsets from the black level.
+        let rows: Vec<Vec<(f32, f32, Vec<f32>)>> = par::map_indices(ny, |by| {
             let mut vals: Vec<Vec<f32>> = (0..nx).map(|_| Vec::with_capacity(cap)).collect();
+            let raw_cap = if raw.is_some() { cap } else { 0 };
+            let mut raw_vals: Vec<Vec<f32>> =
+                (0..nx).map(|_| Vec::with_capacity(raw_cap)).collect();
             let mut row_blend = vec![0.0_f32; nx];
             let mut y_cur = usize::MAX;
             for_each_sample((w, h), block, stride, by, |bx, y, x| {
@@ -220,11 +360,25 @@ impl BlockStats {
                 if r.is_finite() {
                     vals[bx].push(r);
                 }
+                if let Some(raw) = raw {
+                    let p = raw.pixels[y * raw.bin * raw.width + x * raw.bin];
+                    if p.is_finite() {
+                        raw_vals[bx].push(p);
+                    }
+                }
             });
             vals.iter_mut()
-                .map(|v| {
+                .zip(raw_vals)
+                .map(|(v, mut offsets)| {
+                    let black = raw.map_or(0.0, |raw| raw.black_level);
+                    let ties = offsets.iter().filter(|&&p| p <= black).count();
+                    if ties > 0 && ties * CLIP_TIE_DIVISOR >= offsets.len() {
+                        offsets.iter_mut().for_each(|p| *p = (*p - black).max(0.0));
+                    } else {
+                        offsets = Vec::new();
+                    }
                     if v.is_empty() {
-                        return (0.0, f32::NAN);
+                        return (0.0, f32::NAN, offsets);
                     }
                     let med = median_f32(v);
                     let (mut sq, mut n) = (0.0_f64, 0u32);
@@ -234,16 +388,26 @@ impl BlockStats {
                             n += 1;
                         }
                     }
-                    (med, (sq / n.max(1) as f64).sqrt() as f32)
+                    (med, (sq / n.max(1) as f64).sqrt() as f32, offsets)
                 })
                 .collect()
         });
-        let flat: Vec<(f32, f32)> = rows.into_iter().flatten().collect();
-        for (g, &(delta, _)) in level.grid.iter_mut().zip(&flat) {
+        let flat: Vec<(f32, f32, Vec<f32>)> = rows.into_iter().flatten().collect();
+        for (g, (delta, ..)) in level.grid.iter_mut().zip(&flat) {
             *g += delta;
         }
 
-        let raw: Vec<f32> = flat.iter().map(|&(_, sg)| sg).collect();
+        let mut raw_sigma: Vec<f32> = flat.iter().map(|&(_, sg, _)| sg).collect();
+        let mut pooled: Vec<f32> = flat.iter().flat_map(|(.., o)| o).copied().collect();
+        if let (Some(raw), Some(sg)) = (raw, clipped_noise_sigma(&mut pooled)) {
+            let floor = sg * raw.noise_gain;
+            for (v, (.., offsets)) in raw_sigma.iter_mut().zip(&flat) {
+                if !offsets.is_empty() && v.is_finite() {
+                    *v = v.max(floor);
+                }
+            }
+        }
+        let raw = raw_sigma;
         let mut finite: Vec<f32> = raw.iter().copied().filter(|v| v.is_finite()).collect();
         let sigma_global = median_f32(&mut finite).max(sigma_floor);
         let mut sigma = vec![sigma_global; nx * ny];
@@ -360,6 +524,35 @@ impl BlockGrid {
     }
 }
 
+/// The black level of a frame that may be clipped at it: the lowest pixel
+/// value, if a hundredth or more of the frame sits there. "Lowest" is the
+/// 0.1% quantile of a sparse sample, so that a few dead pixels below the
+/// clip level do not hide it. `None` for an ordinary frame, whose lowest
+/// value is the thin end of the noise distribution.
+pub(super) fn black_level(pixels: &[f32]) -> Option<f32> {
+    let mut vals = sparse_sample(pixels);
+    if vals.is_empty() {
+        return None;
+    }
+    let k = vals.len() / 1000;
+    let level = *vals.select_nth_unstable_by(k, f32::total_cmp).1;
+    let at_level = vals.iter().filter(|&&v| v <= level).count();
+    (at_level * 100 >= vals.len()).then_some(level)
+}
+
+/// About 4096 finite pixels spread evenly over the frame.
+fn sparse_sample(pixels: &[f32]) -> Vec<f32> {
+    const SAMPLES: usize = 4096;
+    // An odd stride walks every column residue of an even-width image.
+    let stride = (pixels.len() / SAMPLES).max(1) | 1;
+    pixels
+        .iter()
+        .step_by(stride)
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect()
+}
+
 /// The quantization step of the pixel values near the background level:
 /// the gap between the median of a sparse sample and the nearest distinct
 /// sample value on either side (`0.0` when every sample is equal).
@@ -371,15 +564,7 @@ impl BlockGrid {
 /// measured σ collapses to zero and the detection threshold would
 /// otherwise sit on the background itself.
 pub(super) fn quantization_step(pixels: &[f32]) -> f32 {
-    const SAMPLES: usize = 4096;
-    // An odd stride walks every column residue of an even-width image.
-    let stride = (pixels.len() / SAMPLES).max(1) | 1;
-    let mut vals: Vec<f32> = pixels
-        .iter()
-        .step_by(stride)
-        .copied()
-        .filter(|v| v.is_finite())
-        .collect();
+    let mut vals = sparse_sample(pixels);
     if vals.is_empty() {
         return 0.0;
     }

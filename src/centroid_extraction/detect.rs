@@ -4,7 +4,7 @@
 use numeris::imageproc::{convolve2d_separable_into, gaussian_kernel_1d, BorderMode};
 use numeris::DynMatrix;
 
-use super::background::{quantization_step, BlockGrid, BlockStats};
+use super::background::{black_level, quantization_step, BlockGrid, BlockStats, RawFrame};
 use super::measure::{elongation, measure, unwindowed_shape, Measurement, Window};
 use super::{
     median_f32, par, runs, sort_and_truncate_by_mass, CentroidExtractionConfig,
@@ -210,7 +210,14 @@ pub(super) fn extract(
     // stray light, a bright sky gradient).
     let block = (cfg.bg_block_size as usize / b).max(1);
     let sigma_floor = quantization_step(pixels) * 0.288_675_13 * noise_gain;
-    let stats = BlockStats::measure(s, wd, hd, block, sigma_floor);
+    let raw = black_level(pixels).map(|black_level| RawFrame {
+        pixels,
+        width: w,
+        bin: b,
+        noise_gain,
+        black_level,
+    });
+    let stats = BlockStats::measure(s, wd, hd, block, sigma_floor, raw);
     let k = cfg.sigma_threshold;
     // Never below the rounding error of the interpolated surface: on a
     // noiseless frame the blend of equal block levels can land an ulp under

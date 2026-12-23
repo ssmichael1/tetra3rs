@@ -1,7 +1,7 @@
 //! Unit tests for the extraction pipeline, on synthetic frames with known
 //! star positions.
 
-use super::background::{quantization_step, BlockStats};
+use super::background::{clipped_noise_sigma, quantization_step, BlockStats};
 use super::measure::{measure, unwindowed_shape, Window};
 use super::*;
 use rand::rngs::StdRng;
@@ -378,6 +378,68 @@ fn quantized_frame_with_sub_count_noise_does_not_flood() {
 }
 
 #[test]
+fn clipped_noise_sigma_recovers_the_width_behind_the_clip() {
+    let mut rng = StdRng::seed_from_u64(47);
+    // (σ, integer data, clip level in σ from the mean)
+    for (sigma, integer) in [(5.0_f32, false), (5.0, true), (1.5, true)] {
+        let normal = Normal::new(0.0_f32, sigma).unwrap();
+        for clip_z in [-1.0_f32, 0.0, 1.0] {
+            let clip = (clip_z * sigma).round();
+            let mut offsets: Vec<f32> = (0..40_000)
+                .map(|_| {
+                    let v = normal.sample(&mut rng);
+                    let v = if integer { v.round() } else { v };
+                    (v - clip).max(0.0)
+                })
+                .collect();
+            let got = clipped_noise_sigma(&mut offsets).unwrap();
+            assert!(
+                (got / sigma - 1.0).abs() < 0.1,
+                "σ {sigma} integer {integer} clip {clip_z}σ: got {got}"
+            );
+        }
+    }
+    // Nothing above the clip, nothing at it, or one value above it.
+    assert_eq!(clipped_noise_sigma(&mut [0.0; 50]), None);
+    assert_eq!(clipped_noise_sigma(&mut [1.0, 2.0, 3.0]), None);
+    assert_eq!(clipped_noise_sigma(&mut [0.0, 0.0, 1.0, 1.0]), None);
+}
+
+#[test]
+fn black_clipped_frame_does_not_flood() {
+    // A sensor whose black level cuts the noise off from below: half of
+    // the background pixels (clip at the mean) or five in six (one σ above
+    // it) sit on the clip value. The spread of what is left says little
+    // about the noise; the threshold must come from the σ behind the clip.
+    for (clip_z, sigma_tol) in [(0.0_f32, 0.15), (1.0, 0.25)] {
+        let mut rng = StdRng::seed_from_u64(53);
+        let (w, h) = (512usize, 512usize);
+        let mut f = Frame::new(w, h, 1.5);
+        f.lattice(64, 25.0, &mut rng);
+        let clip = BG + clip_z * READ_NOISE;
+        let px: Vec<f32> = f
+            .render(&mut rng)
+            .iter()
+            .map(|p| p.round().max(clip))
+            .collect();
+        let res = run(&px, w, h, &CentroidExtractionConfig::default());
+        let (errs, stray) = match_truth(&f.truth, &positions(&res), 2.0);
+        assert!(stray <= 1, "clip {clip_z}σ: {stray} false detections");
+        let found = errs.iter().filter(|&&e| e < 0.5).count();
+        assert!(
+            found * 10 >= errs.len() * 9,
+            "clip {clip_z}σ: {found} of {} stars",
+            errs.len()
+        );
+        assert!(
+            (res.background_sigma / READ_NOISE - 1.0).abs() < sigma_tol,
+            "clip {clip_z}σ: σ {}",
+            res.background_sigma
+        );
+    }
+}
+
+#[test]
 fn quantization_step_sees_integer_data_only() {
     let mut rng = StdRng::seed_from_u64(41);
     let cont = Frame::new(256, 256, 1.5).render(&mut rng);
@@ -394,7 +456,7 @@ fn block_stats_recover_level_and_noise_on_a_slope() {
     let (w, h) = (512usize, 384usize);
     // 0.5 ADU/px along y: 32 ADU across a block, against σ = 2.
     let px = Frame::new(w, h, 1.5).render_with(&mut rng, |_, v| 50.0 + 0.5 * 384.0 * v, |_, _| 2.0);
-    let stats = BlockStats::measure(&px, w, h, 64, 0.0);
+    let stats = BlockStats::measure(&px, w, h, 64, 0.0, None);
     assert!(
         (stats.sigma_global / 2.0 - 1.0).abs() < 0.1,
         "σ {}",
