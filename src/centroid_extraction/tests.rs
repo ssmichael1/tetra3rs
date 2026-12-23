@@ -2,7 +2,7 @@
 //! star positions.
 
 use super::background::{clipped_noise_sigma, quantization_step, BlockStats};
-use super::measure::{measure, unwindowed_shape, Window};
+use super::measure::{measure, unwindowed_shape, HotPixelTest, Window};
 use super::*;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -475,6 +475,55 @@ fn block_stats_recover_level_and_noise_on_a_slope() {
 // ─── Hazards ────────────────────────────────────────────────────────────────
 
 #[test]
+fn hot_pixel_beside_a_star_does_not_move_or_hide_it() {
+    // A hot pixel on a star or up to two pixels from it, far brighter than
+    // the star's own peak: without the repair it drags the centroid by
+    // most of a pixel or takes the detection.
+    let mut rng = StdRng::seed_from_u64(59);
+    let (w, h) = (96usize, 96usize);
+    for amp in [2000.0_f32, 60000.0] {
+        for (dx, dy) in [(0i64, 0i64), (1, 0), (0, -1), (1, 1), (2, 0), (-1, 2)] {
+            let mut f = Frame::new(w, h, 1.5);
+            let (x, y) = (47.5 + rng.random::<f64>(), 47.5 + rng.random::<f64>());
+            f.star(x, y, f.flux(40.0));
+            let mut px = f.render(&mut rng);
+            let (hx, hy) = (x.round() as i64 + dx, y.round() as i64 + dy);
+            px[hy as usize * w + hx as usize] += amp;
+            let res = run(&px, w, h, &CentroidExtractionConfig::default());
+            let (errs, stray) = match_truth(&f.truth, &positions(&res), 1.0);
+            assert!(
+                errs[0] < 0.15,
+                "hot +{amp} at ({dx}, {dy}): star off by {} px",
+                errs[0]
+            );
+            assert_eq!(stray, 0, "hot +{amp} at ({dx}, {dy}): extra detection");
+        }
+    }
+}
+
+#[test]
+fn hot_pixel_test_leaves_star_cores_alone() {
+    // Sharp but real: stars down to half the default window's matched
+    // width, centered on a pixel (the peakiest case), bright enough that
+    // the noise allowance plays no part. The measurement with the test
+    // must be the measurement without it.
+    let win = Window::new(1.5);
+    let test = Some((HotPixelTest::new(win.sigma2), 1.0));
+    for psf in [0.6, 0.75, 1.0, 1.5] {
+        let mut f = Frame::new(64, 64, psf);
+        f.star(32.0, 32.0, 1e5);
+        let plain = measure(&f.signal, (64, 64), 0.0, (32.0, 32.0), &win, 2.0, None).unwrap();
+        let tested = measure(&f.signal, (64, 64), 0.0, (32.0, 32.0), &win, 2.0, test).unwrap();
+        assert!(!tested.repaired, "psf {psf}");
+        assert_eq!(plain.flux, tested.flux, "psf {psf}");
+    }
+    // A lone hot pixel is taken out entirely.
+    let mut hot = vec![0.0_f32; 64 * 64];
+    hot[32 * 64 + 32] = 500.0;
+    assert!(measure(&hot, (64, 64), 0.0, (32.0, 32.0), &win, 2.0, test).is_none());
+}
+
+#[test]
 fn hot_pixels_are_rejected_unless_asked_for() {
     let mut rng = StdRng::seed_from_u64(47);
     let mut f = Frame::new(512, 512, 1.5);
@@ -912,7 +961,7 @@ fn windowed_centroid_is_exact_without_noise() {
         f.signal.fill(0.0);
         f.truth.clear();
         f.star(30.0 + dx, 33.0 + dy, 1000.0);
-        let m = measure(&f.signal, (64, 64), 0.0, (30.0, 33.0), &win, 2.0).unwrap();
+        let m = measure(&f.signal, (64, 64), 0.0, (30.0, 33.0), &win, 2.0, None).unwrap();
         assert!(m.converged, "case {i}");
         let err = ((m.x - 30.0 - dx).powi(2) + (m.y - 33.0 - dy).powi(2)).sqrt();
         assert!(err < 2e-3, "case {i}: error {err:.5}");
@@ -924,7 +973,7 @@ fn windowed_centroid_is_exact_without_noise() {
         // A background error (here 6% of the star's peak, far more than
         // the block statistics ever miss by) barely moves the position:
         // the window is symmetric but for its truncation.
-        let off = measure(&f.signal, (64, 64), -4.0, (30.0, 33.0), &win, 2.0).unwrap();
+        let off = measure(&f.signal, (64, 64), -4.0, (30.0, 33.0), &win, 2.0, None).unwrap();
         assert!(
             (off.x - m.x).abs() < 2e-3 && (off.y - m.y).abs() < 2e-3,
             "case {i}"
@@ -938,12 +987,12 @@ fn window_shape_distinguishes_hot_pixels_and_broad_blobs() {
     let s2 = win.sigma2;
     let mut hot = vec![0.0_f32; 64 * 64];
     hot[32 * 64 + 32] = 500.0;
-    let m = measure(&hot, (64, 64), 0.0, (32.0, 32.0), &win, 2.0).unwrap();
+    let m = measure(&hot, (64, 64), 0.0, (32.0, 32.0), &win, 2.0, None).unwrap();
     assert!(m.mean_var() < 0.15 * s2, "hot pixel var {}", m.mean_var());
 
     let mut f = Frame::new(64, 64, 1.5);
     f.star(32.0, 32.0, 1000.0);
-    let m = measure(&f.signal, (64, 64), 0.0, (32.0, 32.0), &win, 2.0).unwrap();
+    let m = measure(&f.signal, (64, 64), 0.0, (32.0, 32.0), &win, 2.0, None).unwrap();
     assert!(
         (m.mean_var() / (0.5 * s2) - 1.0).abs() < 0.1,
         "matched var {}",
@@ -957,7 +1006,7 @@ fn window_shape_distinguishes_hot_pixels_and_broad_blobs() {
     assert!(elong < 1.02);
 
     let flat = vec![100.0_f32; 64 * 64];
-    let m = measure(&flat, (64, 64), 0.0, (32.0, 32.0), &win, 2.0).unwrap();
+    let m = measure(&flat, (64, 64), 0.0, (32.0, 32.0), &win, 2.0, None).unwrap();
     assert!(m.mean_var() > 0.8 * s2, "plateau var {}", m.mean_var());
 }
 
@@ -965,9 +1014,9 @@ fn window_shape_distinguishes_hot_pixels_and_broad_blobs() {
 fn measure_rejects_windows_off_the_frame_and_empty_flux() {
     let win = Window::new(1.5);
     let img = vec![10.0_f32; 40 * 40];
-    assert!(measure(&img, (40, 40), 0.0, (3.0, 20.0), &win, 2.0).is_none());
-    assert!(measure(&img, (40, 40), 0.0, (20.0, 37.0), &win, 2.0).is_none());
+    assert!(measure(&img, (40, 40), 0.0, (3.0, 20.0), &win, 2.0, None).is_none());
+    assert!(measure(&img, (40, 40), 0.0, (20.0, 37.0), &win, 2.0, None).is_none());
     // Nothing above the background.
-    assert!(measure(&img, (40, 40), 10.0, (20.0, 20.0), &win, 2.0).is_none());
-    assert!(measure(&img, (40, 40), 50.0, (20.0, 20.0), &win, 2.0).is_none());
+    assert!(measure(&img, (40, 40), 10.0, (20.0, 20.0), &win, 2.0, None).is_none());
+    assert!(measure(&img, (40, 40), 50.0, (20.0, 20.0), &win, 2.0, None).is_none());
 }

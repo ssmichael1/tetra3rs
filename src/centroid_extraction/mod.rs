@@ -140,9 +140,12 @@ pub struct CentroidExtractionConfig {
 
     /// Reject detections much narrower than the PSF (measured width under
     /// about 0.4 px, or `0.4 · psf_sigma` if that is larger) — hot pixels
-    /// and cosmic-ray hits. Turn this off for severely undersampled data
-    /// (PSF FWHM below ~1.2 px), where a real star is geometrically
-    /// indistinguishable from a hot pixel.
+    /// and cosmic-ray hits. A single hot pixel on or beside a star is also
+    /// kept out of that star's measurement: a pixel standing far above its
+    /// four neighbours (more than any star core would) is read as their
+    /// mean. Turn this off for severely undersampled data (PSF FWHM below
+    /// ~1.2 px), where a real star is geometrically indistinguishable from
+    /// a hot pixel.
     ///
     /// Default: true
     pub reject_hot_pixels: bool,

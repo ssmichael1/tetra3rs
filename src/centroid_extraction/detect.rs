@@ -5,7 +5,7 @@ use numeris::imageproc::{convolve2d_separable_into, gaussian_kernel_1d, BorderMo
 use numeris::DynMatrix;
 
 use super::background::{black_level, quantization_step, BlockGrid, BlockStats, RawFrame};
-use super::measure::{elongation, measure, unwindowed_shape, Measurement, Window};
+use super::measure::{elongation, measure, unwindowed_shape, HotPixelTest, Measurement, Window};
 use super::{
     median_f32, par, runs, sort_and_truncate_by_mass, CentroidExtractionConfig,
     CentroidExtractionResult,
@@ -256,6 +256,8 @@ pub(super) fn extract(
     let (offsets, order) = regions.group_by_region();
 
     // ── 4–5. Peaks and measurement, one task per region ──
+    let win = Window::new(cfg.psf_sigma.max(MIN_WINDOW_SIGMA));
+    let win_sigma2 = win.sigma2;
     let ctx = Ctx {
         raw: pixels,
         s,
@@ -268,7 +270,8 @@ pub(super) fn extract(
         hd,
         b,
         cfg,
-        win: Window::new(cfg.psf_sigma.max(MIN_WINDOW_SIGMA)),
+        win,
+        hot: cfg.reject_hot_pixels.then(|| HotPixelTest::new(win_sigma2)),
         raw_noise_per_det: 1.0 / noise_gain as f64,
     };
     let per_region: Vec<Vec<Star>> =
@@ -323,6 +326,8 @@ struct Ctx<'a> {
     b: usize,
     cfg: &'a CentroidExtractionConfig,
     win: Window,
+    /// Hot-pixel test of the measurements, when `reject_hot_pixels` is on.
+    hot: Option<HotPixelTest>,
     /// Raw-pixel noise σ per unit detection-image σ, for white noise.
     raw_noise_per_det: f64,
 }
@@ -427,7 +432,11 @@ impl Ctx<'_> {
                 self.raw_pos(pc, pr),
                 &self.win,
                 1.0 + slack,
+                self.hot_test(sigma_raw),
             )
+            // With a hot pixel taken out, what is left must be a star in
+            // its own right: the hot pixel alone may have lit the region.
+            .filter(|m| !m.repaired || self.significant(m, sigma_raw))
         };
         // Saturated, or far broader than the window can resolve (object σ
         // over twice `psf_sigma`), or not settling: the window is sitting
@@ -456,13 +465,13 @@ impl Ctx<'_> {
         // significant against the noise and at least half the pedestal it
         // sits on. The last test is what rejects bumps on a bright star's
         // wing, where the pedestal is the wing.
-        let k = cfg.sigma_threshold as f64;
         let min_sep2 = 4.0 * s2;
         for &(_, c, r) in peaks.iter().skip(1) {
             let (c, r) = (c as usize, r as usize);
             let (bg, sigma_raw) = self.local_stats(c, r);
-            let Some(m) = measure(self.raw, (w, h), bg, self.raw_pos(c, r), &self.win, slack)
-            else {
+            let hot = self.hot_test(sigma_raw);
+            let start = self.raw_pos(c, r);
+            let Some(m) = measure(self.raw, (w, h), bg, start, &self.win, slack, hot) else {
                 continue;
             };
             let clear = accepted
@@ -470,7 +479,7 @@ impl Ctx<'_> {
                 .all(|&(ax, ay)| (ax - m.x).powi(2) + (ay - m.y).powi(2) >= min_sep2);
             if !m.converged
                 || !clear
-                || m.amp < k * sigma_raw * m.amp_var.sqrt()
+                || !self.significant(&m, sigma_raw)
                 || m.amp < 0.5 * m.pedestal
             {
                 continue;
@@ -479,6 +488,16 @@ impl Ctx<'_> {
             out.extend(self.finish(&m, sigma_raw));
         }
         out
+    }
+
+    /// The hot-pixel test for a measurement under raw-pixel noise `sigma_raw`.
+    fn hot_test(&self, sigma_raw: f64) -> Option<(HotPixelTest, f32)> {
+        self.hot.map(|test| (test, sigma_raw as f32))
+    }
+
+    /// Whether the fitted Gaussian amplitude stands clear of the noise.
+    fn significant(&self, m: &Measurement, sigma_raw: f64) -> bool {
+        m.amp >= self.cfg.sigma_threshold as f64 * sigma_raw * m.amp_var.sqrt()
     }
 
     /// Whether `(x, y)` (raw pixels) is clear of the configured border.

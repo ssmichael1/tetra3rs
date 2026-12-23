@@ -27,6 +27,7 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 ### Fixed
 
+- Centroid extraction: a hot pixel on or next to a star no longer drags the star's centroid toward it or replaces the star in the output — with `reject_hot_pixels`, a pixel far above its four neighbours is measured as their mean. ([#85](https://github.com/ssmichael1/tetra3rs/pull/85))
 - Centroid extraction: on black-clipped frames (sensor offset low enough that background pixels pile up at the minimum value) the noise σ comes from the pixel distribution above the clip instead of the spread of the clipped background, which put the threshold too low and flooded the output with false detections; reported position covariances on such frames are no longer too small. ([#85](https://github.com/ssmichael1/tetra3rs/pull/85))
 - Centroid extraction: the noise σ is floored at the data's quantization step / √12, so integer frames with sub-count noise no longer threshold on the background; `sigma_clip_iterations: 0` still estimates σ; the fast path yields nothing on a constant frame and keeps a star next to a non-finite pixel. ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
 - Centroid extraction: background blocks with no finite pixel take the mean of their filled neighbours instead of level 0. ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))

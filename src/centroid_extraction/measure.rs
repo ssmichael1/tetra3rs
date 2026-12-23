@@ -97,6 +97,9 @@ pub(super) struct Measurement {
     pub amp_var: f64,
     /// Whether the iteration settled (step below 2·10⁻³ px).
     pub converged: bool,
+    /// Whether a hot pixel inside the window was replaced (see
+    /// [`HotPixelTest`]).
+    pub repaired: bool,
 }
 
 impl Measurement {
@@ -109,6 +112,43 @@ impl Measurement {
     }
 }
 
+/// Test for a single hot pixel among the pixels of a measurement window.
+///
+/// A star cannot put much more light in one pixel than in the pixels
+/// beside it: for a Gaussian PSF of width σ centered on a pixel — the
+/// sharpest case — the ratio to each of the four edge neighbours is
+/// `exp(1 / 2(σ² + 1/12))`, the 1/12 being the pixel's own width. A pixel
+/// above the mean of its four neighbours by more than that ratio, plus a
+/// noise allowance, is not starlight. Left in, it would drag the centroid
+/// of a star a few pixels away toward itself, or capture the window
+/// outright; so the measurement reads it as the mean of its neighbours
+/// instead.
+///
+/// The ratio is taken for a PSF a quarter as wide as the window — well
+/// under the 0.4 of the width gate on whole detections, because the cores
+/// of real PSFs are much sharper than a Gaussian of the same overall
+/// width: stars of σ ≈ 1 px on a real sensor show ratios of 2–5 where the
+/// Gaussian gives 1.7, and a test at the Gaussian value would cut the
+/// peaks off real stars.
+#[derive(Clone, Copy)]
+pub(super) struct HotPixelTest {
+    /// Largest star-like ratio of a pixel to the mean of its neighbours.
+    ratio: f32,
+    /// Noise allowance, per unit of raw-pixel noise σ.
+    noise: f32,
+}
+
+impl HotPixelTest {
+    /// The test for a measurement window of variance `sigma2`.
+    pub(super) fn new(sigma2: f64) -> Self {
+        let sharpest2 = sigma2 / 16.0 + PIXEL_VARIANCE;
+        let ratio = (0.5 / sharpest2).exp() as f32;
+        // Noise σ of `pixel − ratio · mean(4 neighbours)`, times 3.
+        let noise = 3.0 * (1.0 + ratio * ratio / 4.0).sqrt();
+        Self { ratio, noise }
+    }
+}
+
 /// Iterative Gaussian-windowed centroid of `raw − bg` (a `w × h` row-major
 /// image), started at `(x0, y0)`.
 ///
@@ -116,7 +156,9 @@ impl Measurement {
 /// truncated window biases the estimate toward the interior), the weighted
 /// flux is not positive, or the estimate drifts more than `max_drift`
 /// pixels from its start along either axis (the start was not a peak of its
-/// own). Non-finite pixels count as background.
+/// own). Non-finite pixels count as background. With `hot` — the test and
+/// the raw-pixel noise σ — hot pixels in the window are replaced by the
+/// mean of their neighbours.
 pub(super) fn measure(
     raw: &[f32],
     (w, h): (usize, usize),
@@ -124,6 +166,7 @@ pub(super) fn measure(
     (x0, y0): (f64, f64),
     win: &Window,
     max_drift: f64,
+    hot: Option<(HotPixelTest, f32)>,
 ) -> Option<Measurement> {
     const MAX_ITER: usize = 10;
     let (mut x, mut y) = (x0, y0);
@@ -151,6 +194,7 @@ pub(super) fn measure(
         let mut c1s = [0.0_f32; WIN_MAX]; // Σ wy·i·d
         let mut c2s = [0.0_f32; WIN_MAX]; // Σ wy·i²·d
         let mut cds = [0.0_f32; WIN_MAX]; // Σ d
+        let mut repaired = false;
         for i in 0..n1 {
             let row = &raw[(r0 + i) * w + c0..(r0 + i) * w + c0 + n1];
             let (wy0, yi) = (wy[i], i as f32);
@@ -161,6 +205,28 @@ pub(super) fn measure(
                 c0s[j] += wy0 * d;
                 c1s[j] += wy1 * d;
                 c2s[j] += wy2 * d;
+            }
+            // Hot pixels (rare): swap each one's contribution for that of
+            // its neighbours' mean.
+            let Some((test, sigma)) = hot else { continue };
+            let allowance = test.noise * sigma;
+            // (`f32::max` skips NaN.)
+            if row.iter().copied().fold(f32::NEG_INFINITY, f32::max) - bg <= allowance {
+                continue;
+            }
+            for (j, &p) in row.iter().enumerate() {
+                let d = p - bg;
+                if d.is_finite() && d > allowance {
+                    let around = neighbour_mean(raw, (w, h), c0 + j, r0 + i) - bg;
+                    if d > test.ratio * around.max(0.0) + allowance {
+                        let delta = around - d;
+                        cds[j] += delta;
+                        c0s[j] += wy0 * delta;
+                        c1s[j] += wy1 * delta;
+                        c2s[j] += wy2 * delta;
+                        repaired = true;
+                    }
+                }
             }
         }
         let (mut s0, mut sx, mut sy, mut sxx, mut syy, mut sxy, mut sd) = (
@@ -228,6 +294,7 @@ pub(super) fn measure(
                 pedestal: (sd - amp * sw) / n,
                 amp_var: 1.0 / denom,
                 converged,
+                repaired,
             });
         }
         x += stx;
@@ -237,6 +304,31 @@ pub(super) fn measure(
         }
     }
     None
+}
+
+/// Mean of the finite pixels edge-adjacent to `(x, y)`; NaN (never above
+/// any threshold) when there is none.
+fn neighbour_mean(raw: &[f32], (w, h): (usize, usize), x: usize, y: usize) -> f32 {
+    let (mut sum, mut n) = (0.0_f32, 0u32);
+    let mut add = |p: f32| {
+        if p.is_finite() {
+            sum += p;
+            n += 1;
+        }
+    };
+    if x > 0 {
+        add(raw[y * w + x - 1]);
+    }
+    if x + 1 < w {
+        add(raw[y * w + x + 1]);
+    }
+    if y > 0 {
+        add(raw[(y - 1) * w + x]);
+    }
+    if y + 1 < h {
+        add(raw[(y + 1) * w + x]);
+    }
+    sum / n as f32
 }
 
 /// Undo the window's rounding of a measured shape.
