@@ -24,6 +24,7 @@ Only recent releases are listed. Older entries are in this file's git history (`
 - Python: the extension declares `gil_used = true`, so a source build on free-threaded Python (3.14t/3.15t) re-enables the GIL instead of running untested without it; no free-threaded wheels are published. ([#78](https://github.com/ssmichael1/tetra3rs/pull/78))
 - **Breaking:** `extract_centroids_from_raw` / `_from_image` reject `sigma_threshold <= 0`. ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
 - **Breaking:** polynomial distortion fits need `2 * num_coeffs(order)` matched points (was `num_coeffs`, an exactly determined fit). ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
+- docs.rs builds with all features, so the `image`-gated centroid extraction API is documented there, each gated item labelled with the feature it needs. ([#87](https://github.com/ssmichael1/tetra3rs/pull/87))
 - Tests read FITS images with `fitskit`; `BreadthFirstCombinations` no longer keeps a dedup set (same order). ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
 
 ### Fixed
