@@ -23,6 +23,7 @@ Only recent releases are listed. Older entries are in this file's git history (`
 - CI: `cibuildwheel` 4.3.1 and current majors of all GitHub Actions (`checkout` v7, `setup-python` v7, `cache` v6, `upload-artifact` v7, `download-artifact` v8, `upload-pages-artifact` v5, `deploy-pages` v5). ([#77](https://github.com/ssmichael1/tetra3rs/pull/77))
 - Python: the extension declares `gil_used = true`, so a source build on free-threaded Python (3.14t/3.15t) re-enables the GIL instead of running untested without it; no free-threaded wheels are published. ([#78](https://github.com/ssmichael1/tetra3rs/pull/78))
 - **Breaking:** `extract_centroids_from_raw` / `_from_image` reject `sigma_threshold <= 0`. ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
+- **Breaking:** `Error` is `#[non_exhaustive]`: a `match` on it needs a wildcard arm, and later variants are no longer breaking changes. ([#87](https://github.com/ssmichael1/tetra3rs/pull/87))
 - **Breaking:** polynomial distortion fits need `2 * num_coeffs(order)` matched points (was `num_coeffs`, an exactly determined fit). ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
 - docs.rs builds with all features, so the `image`-gated centroid extraction API is documented there, each gated item labelled with the feature it needs. ([#87](https://github.com/ssmichael1/tetra3rs/pull/87))
 - Tests read FITS images with `fitskit`; `BreadthFirstCombinations` no longer keeps a dedup set (same order). ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))

@@ -145,6 +145,9 @@ pub(crate) fn map_tetra3_err(e: tetra3::Error) -> PyErr {
         tetra3::Error::InvalidCatalog(m) => PyValueError::new_err(format!("invalid catalog: {m}")),
         tetra3::Error::Io(e) => PyIOError::new_err(e.to_string()),
         tetra3::Error::Postcard(e) => PyRuntimeError::new_err(format!("postcard error: {e}")),
+        // `tetra3::Error` is non-exhaustive, so this arm is required. When a
+        // variant is added upstream, give it its own arm above.
+        other => PyRuntimeError::new_err(other.to_string()),
     }
 }
 
