@@ -43,6 +43,12 @@ rayon = { version = "1", optional = true }
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 web-time = { version = "1", optional = true }
 
+# docs.rs: document every feature (centroid extraction is behind `image`) and
+# label each item with the feature it needs.
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["std"]
 # Standard library: file I/O (`load_from_file` / `save_to_file` /
