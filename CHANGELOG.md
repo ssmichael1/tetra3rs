@@ -2,7 +2,9 @@
 
 Only recent releases are listed. Older entries are in this file's git history (`git show vX.Y.Z:CHANGELOG.md`). Full detail for each change lives in the linked PR.
 
-## Unreleased
+## 0.15.0 - 2026-12-24
+
+**Upgrading from 0.14:** centroid extraction is a new pipeline — `sigma_threshold` is now a cut on a star's matched-filter signal-to-noise ratio, so values tuned for 0.14 are too high and need retuning, `psf_sigma` replaces `matched_filter_sigma`, and `extract_centroids_fast` and several arguments are gone (see Changed); Python pickles of `Centroid`, `ExtractionResult` and `SolveResult` from earlier versions do not load; Rust dependents that set `default-features = false` must add `std` (or `libm` for `no_std`); Python 3.10 is no longer supported.
 
 ### Added
 
@@ -20,16 +22,17 @@ Only recent releases are listed. Older entries are in this file's git history (`
 - Dependencies: `pyo3` 0.30.1, `numpy` (Rust) 0.30.0; `pyo3-log` replaced by a small in-tree `log` → Python `logging` bridge with the same logger names, level caching and `reset_log_cache()` behavior. ([#77](https://github.com/ssmichael1/tetra3rs/pull/77))
 - CI: `cibuildwheel` 4.3.1 and current majors of all GitHub Actions (`checkout` v7, `setup-python` v7, `cache` v6, `upload-artifact` v7, `download-artifact` v8, `upload-pages-artifact` v5, `deploy-pages` v5). ([#77](https://github.com/ssmichael1/tetra3rs/pull/77))
 - Python: the extension declares `gil_used = true`, so a source build on free-threaded Python (3.14t/3.15t) re-enables the GIL instead of running untested without it; no free-threaded wheels are published. ([#78](https://github.com/ssmichael1/tetra3rs/pull/78))
-
-- **Breaking:** `extract_centroids_from_raw` / `_from_image` reject `sigma_threshold <= 0` (the fast path already did). ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
+- **Breaking:** `extract_centroids_from_raw` / `_from_image` reject `sigma_threshold <= 0`. ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
+- **Breaking:** `Error` is `#[non_exhaustive]`: a `match` on it needs a wildcard arm, and later variants are no longer breaking changes. ([#87](https://github.com/ssmichael1/tetra3rs/pull/87))
 - **Breaking:** polynomial distortion fits need `2 * num_coeffs(order)` matched points (was `num_coeffs`, an exactly determined fit). ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
+- docs.rs builds with all features, so the `image`-gated centroid extraction API is documented there, each gated item labelled with the feature it needs. ([#87](https://github.com/ssmichael1/tetra3rs/pull/87))
 - Tests read FITS images with `fitskit`; `BreadthFirstCombinations` no longer keeps a dedup set (same order). ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
 
 ### Fixed
 
 - Centroid extraction: a hot pixel on or next to a star no longer drags the star's centroid toward it or replaces the star in the output — with `reject_hot_pixels`, a pixel far above its four neighbours is measured as their mean. ([#85](https://github.com/ssmichael1/tetra3rs/pull/85))
 - Centroid extraction: on black-clipped frames (sensor offset low enough that background pixels pile up at the minimum value) the noise σ comes from the pixel distribution above the clip instead of the spread of the clipped background, which put the threshold too low and flooded the output with false detections; reported position covariances on such frames are no longer too small. ([#85](https://github.com/ssmichael1/tetra3rs/pull/85))
-- Centroid extraction: the noise σ is floored at the data's quantization step / √12, so integer frames with sub-count noise no longer threshold on the background; `sigma_clip_iterations: 0` still estimates σ; the fast path yields nothing on a constant frame and keeps a star next to a non-finite pixel. ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
+- Centroid extraction: the noise σ is floored at the data's quantization step / √12, so integer frames with sub-count noise no longer threshold on the background. ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
 - Centroid extraction: background blocks with no finite pixel take the mean of their filled neighbours instead of level 0. ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
 - `undistort` (radial and polynomial) returns `(NaN, NaN)` when Newton does not converge instead of its last iterate. ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
 - `calibrate_camera` errors instead of returning the radial fit's warm start when the fit never converges, and rejects `max_iterations == 0` and an image size different from the solves'. ([#83](https://github.com/ssmichael1/tetra3rs/pull/83))
