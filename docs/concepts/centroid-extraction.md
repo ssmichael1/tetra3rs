@@ -47,6 +47,13 @@ Two things about this are worth knowing:
 
 **The noise is per block.** A frame with a bright sky gradient or strong vignetting has more noise in one corner than another; each block is thresholded against its own σ.
 
+### Dark and coarsely quantized frames
+
+The lower-half estimate assumes the background's lower half is all there. Two kinds of frame break that, and both are handled without a setting:
+
+- **Black-clipped frames.** When the sensor offset is low enough that the background sits at or below the minimum pixel value, much of it piles up on that one value and only the upper noise tail is recorded. The spread of what is left says little about the real noise, and a threshold built on it comes out far too low. The extractor recognizes such a frame by the share of pixels sitting on the minimum, and in the affected blocks takes σ from the shape of the distribution *above* the pile — the width of the Gaussian whose upper tail fits it. The estimate is on the cautious side, so a clipped frame gives up some of its faintest stars rather than filling the list with noise peaks. A camera's black-level (offset) setting that keeps the whole background above zero avoids the loss.
+- **Integer frames with sub-count noise.** σ is never taken below the rounding error of the data's quantization step (step / √12), so a frame whose background is almost a single integer value does not threshold on its own rounding.
+
 **Tuning**: `bg_block_size` should be much larger than a star and smaller than the background structure you want removed — roughly 1–3% of the image width. Smaller blocks follow finer structure but are noisier and can be pulled up by a bright star; in crowded fields a larger block (128) is steadier.
 
 ## 3. Threshold and Regions
@@ -124,7 +131,7 @@ This happens automatically from the measured width. Setting `saturation_level` (
 
 | Filter | Removes | How |
 |---|---|---|
-| `reject_hot_pixels` (default on) | Hot pixels, cosmic-ray hits | Measured width much narrower than the PSF |
+| `reject_hot_pixels` (default on) | Hot pixels, cosmic-ray hits — alone, or on top of a star | Measured width much narrower than the PSF; an isolated spike inside a star's window is measured as its neighbours' mean |
 | `max_elongation` (default 3.0) | Streaks, trails, unresolved blends, bleed columns | Major/minor axis ratio of the measured shape |
 | `max_pixels` (default 10,000) | Satellite trails, glow, stray light | Region size |
 | `border_margin` (default 0) | Stars near the edge | Distance of the centroid from the frame edge |
@@ -134,6 +141,13 @@ This happens automatically from the measured width. Setting `saturation_level` (
 A hot pixel is one pixel wide; a star is as wide as the PSF. With `reject_hot_pixels=True`, a detection whose measured width is under about 0.4 px (or `0.4 × psf_sigma`, if that is larger) is discarded.
 
 The test needs stars to be measurably wider than a pixel. For **severely undersampled** data — PSF FWHM below about 1.2 px, e.g. survey cutouts resampled to a coarse scale — a real star is geometrically indistinguishable from a hot pixel and the filter would remove stars. Turn it off there (`reject_hot_pixels=False`).
+
+The same switch protects a star that has a hot pixel **on or beside it**. Left alone, such a pixel drags the star's centroid toward itself, or takes the star's place as the region's brightest peak and gets the whole detection thrown out as too narrow. So while a star is measured, any pixel in its window that stands far above the mean of its four edge neighbours — about 9× at the default `psf_sigma`, more for a narrower PSF, plus an allowance for noise — is read as that mean instead. No star core is that much sharper than its surroundings, which is what keeps the test from touching real stars. A detection whose brightest peak needed such a repair is kept only if what remains is still significant, so a lone hot pixel continues to produce nothing.
+
+Two limits:
+
+- The repair works on a hot pixel within about two pixels of the star. A strong one three to five pixels from a *faint* star can still absorb the star's peak in the detection image; the star is then missed, never misplaced.
+- A hot pixel on the core of a much brighter star does not stand out enough to be caught, and shifts that star by its share of the flux.
 
 ### Elongation, and CCDs that bloom
 
@@ -254,7 +268,7 @@ Python keyword arguments of `extract_centroids` / `CentroidExtractor.extract`; t
 | `border_margin` | 0 | Drop centroids within this many pixels of an image edge |
 | `max_pixels` | 10,000 | Regions larger than this are dropped whole |
 | `max_elongation` | 3.0 | Maximum major/minor axis ratio (None = disabled) |
-| `reject_hot_pixels` | True | Reject detections much narrower than the PSF |
+| `reject_hot_pixels` | True | Reject detections much narrower than the PSF, and keep a hot pixel on or beside a star out of its measurement |
 | `detection_binning` | None | 1 = full resolution, 2 = binned 2×2, None = automatic |
 | `threads` (Python only) | None | Worker threads (None = all cores) |
 

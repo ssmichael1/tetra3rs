@@ -1294,8 +1294,10 @@ class CentroidExtractor:
                 it (5-6) if the solver lacks bright stars. None = disabled.
                 Default 3.0.
             reject_hot_pixels: Reject detections much narrower than the PSF (hot
-                pixels, cosmic-ray hits). Turn off for severely undersampled data
-                (PSF FWHM below ~1.2 px). Default True.
+                pixels, cosmic-ray hits), and measure a pixel that stands far above
+                its four neighbours inside a star's window as their mean, so a hot
+                pixel on or beside a star neither shifts nor hides it. Turn off for
+                severely undersampled data (PSF FWHM below ~1.2 px). Default True.
             detection_binning: 1 detects at full resolution, 2 on the frame
                 binned 2x2 (about twice as fast overall; costs roughly a tenth of
                 the detection signal-to-noise for a PSF sigma >= 1.25 px and
@@ -1377,8 +1379,10 @@ def extract_centroids(
             it (5-6) if the solver lacks bright stars. None = disabled.
             Default 3.0.
         reject_hot_pixels: Reject detections much narrower than the PSF (hot
-            pixels, cosmic-ray hits). Turn off for severely undersampled data
-            (PSF FWHM below ~1.2 px). Default True.
+            pixels, cosmic-ray hits), and measure a pixel that stands far above
+            its four neighbours inside a star's window as their mean, so a hot
+            pixel on or beside a star neither shifts nor hides it. Turn off for
+            severely undersampled data (PSF FWHM below ~1.2 px). Default True.
         detection_binning: 1 detects at full resolution, 2 on the frame
             binned 2x2 (about twice as fast overall; costs roughly a tenth of
             the detection signal-to-noise for a PSF sigma >= 1.25 px and

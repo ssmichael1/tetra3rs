@@ -101,6 +101,13 @@ The fit selects between two distortion models via the `model` parameter:
   total; well-conditioned with relatively few matches and the standard
   model in computer-vision camera calibration.
 
+A fit that cannot be trusted is an error rather than a result: a polynomial
+fit needs at least twice as many matched stars as it has coefficients per
+axis (20 for order 3, 30 for order 4), and a radial fit that never converges
+is reported instead of returning its starting point. Likewise, undistorting a
+point for which the inverse does not converge — far outside the region the
+model was fitted on — gives `NaN`, not a nearby-looking wrong position.
+
 ## References
 
 ### Brown-Conrady (radial + tangential)
