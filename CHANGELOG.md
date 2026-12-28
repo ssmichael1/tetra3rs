@@ -2,6 +2,12 @@
 
 Only recent releases are listed. Older entries are in this file's git history (`git show vX.Y.Z:CHANGELOG.md`). Full detail for each change lives in the linked PR.
 
+## Unreleased
+
+### Fixed
+
+- Multi-image calibration now returns an error when no distortion fit completes or successful solves split evenly on parity. With a strict majority, calibration still excludes images of the opposite parity.
+
 ## 0.15.0 - 2026-12-24
 
 **Upgrading from 0.14:** centroid extraction is a new pipeline — `sigma_threshold` is now a cut on a star's matched-filter signal-to-noise ratio, so values tuned for 0.14 are too high and need retuning, `psf_sigma` replaces `matched_filter_sigma`, and `extract_centroids_fast` and several arguments are gone (see Changed); Python pickles of `Centroid`, `ExtractionResult` and `SolveResult` from earlier versions do not load; Rust dependents that set `default-features = false` must add `std` (or `libm` for `no_std`); Python 3.10 is no longer supported.

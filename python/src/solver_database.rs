@@ -618,6 +618,10 @@ impl PySolverDatabase {
     /// Returns:
     ///     CalibrateResult with camera_model, rmse_before_px, rmse_after_px,
     ///     n_inliers, n_outliers, and iterations.
+    ///
+    /// Raises:
+    ///     ValueError: If successful solves tie on parity or no distortion fit
+    ///         completes. Only images with the majority parity contribute.
     #[pyo3(signature = (
         solve_results,
         centroids,
