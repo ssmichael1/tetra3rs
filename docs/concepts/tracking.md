@@ -17,12 +17,12 @@ The lost-in-space (LIS) pipeline described in [Algorithm Overview](algorithm.md)
 | 1. Pattern matching | 4-star geometric hash lookup | Skipped |
 | 2. Correspondence | Hash-derived candidates | Catalog stars near hinted boresight, nearest-neighbor to centroids |
 | 3. Rotation estimate | SVD on 4-star quad | SVD on all initial correspondences |
-| 4. Verification | Binomial false-positive test | Same |
-| 5. WCS refinement | Same |
+| 4. Verification | Coarse score excluding the four pattern stars | Score all tested centroids after SVD |
+| 5. WCS refinement | Refine, then score again with a candidate-index penalty | Refine after acceptance |
 
 The key differences:
 
-- **Minimum star count drops from 4 to 3.** LIS needs at least 4 stars to form one pattern; tracking only needs enough correspondences for Wahba's problem (3 is the theoretical minimum, though more is better).
+- **Tracking can start with three matches.** LIS requires at least five centroids because the four pattern stars are excluded from the score.
 - **No hash-quantization risk.** The LIS hash-table step is sensitive to the FOV estimate matching reality and to the pattern's edge ratios falling cleanly into bins. Tracking bypasses this entirely.
 - **Speed.** LIS iterates candidate 4-star combinations until one matches; tracking is a single cone query + correspondence pass. On easy frames the speedup is modest (LIS is already millisecond-fast); on hard frames where LIS would have iterated many candidates, it can be substantial.
 
@@ -117,4 +117,4 @@ If the hint falls outside this cone (e.g. after an uncommanded slew), the hinted
 
 - **Requires a reasonable hint.** If the hint is off by more than `hint_uncertainty_rad`, tracking will fail. With the default fallback this is safe but slow (LIS takes over); with `strict_hint=True` the solve returns failure.
 - **No multiscale search.** LIS's FOV sweep doesn't run under tracking — the focal length from the provided camera model is trusted. If your focal length is wrong, tracking will fail where LIS might have recovered by sweeping.
-- **Same verification threshold as LIS.** Tracking doesn't relax the statistical false-positive test (`match_threshold`, a per-solve false-positive budget), so extremely sparse fields (where only 2–3 catalog stars are visible) can still fail verification even though Wahba's problem is solvable. Tracking does have one statistical edge over LIS: because the hint is independent of the centroids, none of the matched stars are discounted as hypothesis stars, so the same number of matches carries more evidence. Raising `match_threshold` accepts sparser fields at an explicitly chosen false-positive risk.
+- **Same threshold, different scoring stage.** Tracking compares a single [verification score](algorithm.md#interpreting-the-verification-score) with `match_threshold` before WCS refinement. There are no pattern stars to exclude. Even with an independent hint, the initial SVD uses observed matches, so the score has no guaranteed false-positive rate. Raising the threshold makes sparse fields easier to accept and increases the risk of false matches.

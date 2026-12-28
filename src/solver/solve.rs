@@ -220,7 +220,7 @@ impl SolverDatabase {
 
         // LIS needs at least PATTERN_SIZE + 1 centroids. PATTERN_SIZE form the
         // 4-star hypothesis pattern; verification excludes those hypothesis
-        // stars from the binomial (they match by construction — zero
+        // stars from the score (they match by construction — zero
         // independent evidence), so a field of exactly PATTERN_SIZE centroids
         // leaves zero verification trials and can never pass acceptance at any
         // `match_threshold`. Gate it here as TooFew rather than letting it burn
@@ -268,8 +268,8 @@ impl SolverDatabase {
 
     /// Acceptance stage for a lost-in-space [`Hypothesis`]: verify at the
     /// search radius, pre-gate, refine, re-verify the refined attitude at a
-    /// tightened radius, and apply the sequential multiple-comparison
-    /// correction. Returns the finished [`Solution`] when the candidate is
+    /// tightened radius, and apply the candidate-index
+    /// penalty. Returns the finished [`Solution`] when the candidate is
     /// accepted, `None` to let the search continue.
     fn accept_lis_candidate(
         &self,
@@ -299,20 +299,18 @@ impl SolverDatabase {
         );
 
         // ── Pre-gate ──
-        // Every verified candidate consumes one unit of the
-        // multiple-comparison budget (`candidates_tested` is the
-        // sequential-Bonferroni divisor of the acceptance test
-        // below). The pre-gate itself is deliberately loose: its
+        // Count all candidates, including those rejected here, when
+        // penalizing later candidates. The pre-gate is loose. Its
         // only job is to keep hopeless candidates away from the
         // (relatively expensive) refinement — acceptance is
         // decided by re-verifying the *refined* attitude at a
         // tightened radius, which separates true from false
         // candidates far more sharply than this coarse-radius
-        // p-value can. Hostile-but-solvable fields depend on the
+        // score can. Hostile-but-solvable fields depend on the
         // slack: e.g. a galaxy-cluster frame where only ~8 of the
         // 50 brightest centroids are catalog stars scores ~1e-2
         // here yet re-verifies decisively once refined. The
-        // ceiling never tightens below the user's budget.
+        // ceiling never tightens below the user's threshold.
         const PREGATE_CEILING: f64 = 1e-2;
         ctx.candidates_tested += 1;
         if prob_mismatch >= config.match_threshold.max(PREGATE_CEILING) {
@@ -320,7 +318,7 @@ impl SolverDatabase {
         }
 
         debug!(
-            "Candidate {}: {} matches, p={:.2e}, fov={:.3}° — refining",
+            "Candidate {}: {} matches, score={:.2e}, fov={:.3}° — refining",
             ctx.candidates_tested,
             current_matches.len(),
             prob_mismatch,
@@ -358,19 +356,12 @@ impl SolverDatabase {
         // the field edges (small quads amplify centroid noise), so
         // a *true* candidate in a dense field may verify weakly
         // (e.g. 14 of 50) — indistinguishable from a lucky false
-        // candidate by p-value alone. Re-verify with the refined
-        // attitude: the 3-DOF fit converges to the true attitude
-        // from those matches and the match count jumps (its
-        // p-value collapses by tens of orders), while a false
-        // candidate's coincidences cannot be aligned by 3 DOF and
-        // its p-value stays ~1. Acceptance applies the sequential
-        // Bonferroni correction over all candidates tested this
-        // solve: p·k < match_threshold. The total false-accept
-        // probability of a full search is bounded by
-        // match_threshold·ln(k), while early candidates face a
-        // threshold 5-7 orders looser than the previous
-        // `/ num_patterns` over-correction, which made clean
-        // sparse fields (< ~7 stars) mathematically unsolvable.
+        // candidate by coarse score alone. Refinement can recover
+        // more matches and reduce residuals for a true solution.
+        // Penalize later candidates by their 1-based index k. Even
+        // for valid p-values, testing at threshold/k would give a
+        // union bound of threshold * sum(1/k) over a fixed search.
+        // These fitted scores have no such guarantee.
         let refined_rotation = wcs_refine::rotation_from_theta_crval(
             result.theta_rad,
             result.crval_rad[0],
@@ -432,7 +423,7 @@ impl SolverDatabase {
         let corrected_prob = p_refined * ctx.candidates_tested as f64;
         if corrected_prob >= config.match_threshold {
             debug!(
-                "Candidate {} rejected after refinement: {} → {} matches, corrected p={:.2e}",
+                "Candidate {} rejected after refinement: {} → {} matches, adjusted score={:.2e}",
                 ctx.candidates_tested,
                 current_matches.len(),
                 refined_matches.len(),
@@ -442,7 +433,7 @@ impl SolverDatabase {
         }
 
         debug!(
-            "MATCH: {} verified matches (candidate {}), corrected p={:.2e}, fov={:.3}°",
+            "MATCH: {} verified matches (candidate {}), adjusted score={:.2e}, fov={:.3}°",
             refined_matches.len(),
             ctx.candidates_tested,
             corrected_prob,
@@ -526,7 +517,7 @@ impl SolverDatabase {
     /// Shared by the lost-in-space (`accept_lis_candidate`) and tracking
     /// (`solve_with_hint`) paths. `star_vectors` is the (possibly
     /// aberration-corrected) catalog unit-vector slice; `prob` is the caller's
-    /// false-positive probability estimate. The match set, residual statistics,
+    /// verification score. The match set, residual statistics,
     /// quaternion, and camera model are derived from `wcs_result`.
     #[allow(clippy::too_many_arguments)]
     fn finalize_solve_result(

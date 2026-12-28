@@ -526,6 +526,27 @@ class TestCalibration:
         assert cal.rmse_after_px <= cal.rmse_before_px + 0.01
         assert cal.n_inliers > 0
 
+    def test_multi_image_insufficient_points(self, skyview_db):
+        """Two successful solves can still underdetermine the requested fit."""
+        size = 2048
+        f_px = size / (2 * math.tan(math.radians(5)))
+        solves, frames = [], []
+        for ra in (83.0, 84.0):
+            stars = skyview_db.cone_search(ra, -1.0, 10.0)
+            # At most 50 pooled points. Order 6 needs 2 * 28 = 56.
+            frame = project_stars_tan(stars[:50], ra, -1.0, f_px, size)[:25]
+            solve = skyview_db.solve_from_centroids(
+                frame, fov_estimate_deg=10.0, image_width=size, image_height=size
+            )
+            assert solve
+            solves.append(solve)
+            frames.append(frame)
+
+        with pytest.raises(ValueError, match="no distortion fit completed"):
+            skyview_db.calibrate_camera(
+                solves, frames, image_width=size, image_height=size, order=6
+            )
+
     def test_single_element_list_form(self, skyview_db):
         """A one-element list of solves + one-element list of centroid sets is
         the documented list form and must behave like the single form."""

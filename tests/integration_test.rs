@@ -419,6 +419,47 @@ fn orion_synthetic_centroids(db: &SolverDatabase, fov_rad: f32, image_width: u32
     centroids
 }
 
+#[test]
+fn test_calibrate_requires_parity_majority() {
+    let db = small_test_db();
+    let fov = 15.0_f32.to_radians();
+    let size = 1024;
+    let original = orion_synthetic_centroids(&db, fov, size);
+    let mut mirrored = original.clone();
+    for c in &mut mirrored {
+        c.x = -c.x;
+    }
+    let config = SolveConfig {
+        fov_max_error_rad: Some(5.0_f32.to_radians()),
+        ..SolveConfig::new(fov, size, size)
+    };
+    let a = db.solve_from_centroids(&original, &config);
+    let b = db.solve_from_centroids(&mirrored, &config);
+    assert!(!a.as_ref().unwrap().parity_flip);
+    assert!(b.as_ref().unwrap().parity_flip);
+
+    let cal = tetra3::CalibrateConfig {
+        model: tetra3::DistortionModelType::Polynomial { order: 2 },
+        ..Default::default()
+    };
+    let err = tetra3::calibrate_camera(&[&a, &b], &[&original, &mirrored], &db, size, size, &cal)
+        .unwrap_err();
+    assert!(matches!(err, tetra3::Error::InvalidInput(msg) if msg.contains("parity")));
+
+    // A single dissenting image must still be excluded when a majority exists.
+    let result = tetra3::calibrate_camera(
+        &[&a, &b, &b],
+        &[&original, &mirrored, &mirrored],
+        &db,
+        size,
+        size,
+        &cal,
+    )
+    .unwrap();
+    assert!(result.camera_model.parity_flip);
+    assert!(result.n_inliers > 0);
+}
+
 /// `calibrate_camera` must tolerate a non-finite centroid at a *matched*
 /// index (e.g. the caller passes a differently-filtered array than the one
 /// solved). It used to feed NaN through the WCS normal equations and the

@@ -281,7 +281,7 @@ class SolveResult:
 
     @property
     def probability(self) -> float:
-        """False-positive probability (lower is better)."""
+        """Verification score (lower is better). This is not a calibrated probability."""
         ...
 
     @property
@@ -790,11 +790,11 @@ class SolverDatabase:
                 At most one of fov_max_error_deg or fov_max_error_rad can be provided.
                 Lost-in-space only — tracking takes its scale from the hint.
             match_radius: Match distance as fraction of FOV.
-            match_threshold: False-positive probability budget for accepting
-                a solution (candidate p-values are tested against this with a
-                sequential multiple-comparison correction). Raising it (e.g.
-                1e-3) accepts weaker evidence — useful for very sparse fields
-                at increased false-positive risk.
+            match_threshold: Upper limit on the verification score (default 1e-5).
+                Lost-in-space multiplies the inverse penalized likelihood ratio by
+                the candidate index starting at one. Tracking scores a single candidate.
+                Raising the threshold can help sparse fields solve at the cost of
+                more false matches. It does not guarantee a false-positive rate.
             solve_timeout_ms: Wall-clock timeout in milliseconds. None = no
                 timeout. Default 5000.
             max_patterns_checked: Maximum number of image 4-star patterns the
@@ -1012,6 +1012,10 @@ class SolverDatabase:
         Returns:
             CalibrateResult with camera_model, rmse_before_px, rmse_after_px,
             n_inliers, n_outliers, and iterations.
+
+        Raises:
+            ValueError: If successful solves tie on parity or no distortion fit
+                completes. Only images with the majority parity contribute.
         """
         ...
 

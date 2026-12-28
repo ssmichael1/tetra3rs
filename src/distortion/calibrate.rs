@@ -133,7 +133,7 @@ pub struct CalibrateResult {
 ///
 /// Returns [`Error::InvalidInput`](crate::Error::InvalidInput) when the input
 /// carries no successful solves, when `image_width` / `image_height` differ
-/// from the size the images were solved at, when no solves agree on parity,
+/// from the size the images were solved at, when successful solves tie on parity,
 /// or when too few matched points remain for any distortion fit to complete
 /// (or the radial fit never converges) — cases that would otherwise yield a
 /// fabricated (identity / infinite-RMSE) camera model.
@@ -373,7 +373,13 @@ fn multi_image_calibrate(
         .flatten()
         .filter(|sol| sol.parity_flip)
         .count();
-    let parity_flip = 2 * n_flipped > n_valid;
+    let n_unflipped = n_valid - n_flipped;
+    if n_flipped == n_unflipped {
+        return Err(crate::Error::InvalidInput(
+            "calibrate_camera: successful solves are evenly split on parity".into(),
+        ));
+    }
+    let parity_flip = n_flipped > n_unflipped;
 
     let mut fovs: Vec<f32> = solve_results
         .iter()
@@ -383,13 +389,7 @@ fn multi_image_calibrate(
         .map(|sol| sol.fov_rad)
         .collect();
     fovs.sort_by(f32::total_cmp);
-    // With n_valid >= 2 the majority-parity set is non-empty, but guard the
-    // index anyway rather than panic on a pathological all-disagree input.
-    if fovs.is_empty() {
-        return Err(crate::Error::InvalidInput(
-            "calibrate_camera: no solves agree on parity".into(),
-        ));
-    }
+    // A strict majority guarantees at least one FOV.
     let median_fov = fovs[fovs.len() / 2];
     // True pinhole pixel scale (1/f) from median angular FOV. The median
     // solve FOV is a whole-field average biased by distortion, so this is
@@ -416,7 +416,7 @@ fn multi_image_calibrate(
     // term (γ product). Applied to both the global and per-image scales so
     // every phase of the alternation agrees on the corrected frame.
     let mut scale_correction = 1.0_f64;
-    let mut last_rmse = f64::MAX;
+    let mut last_rmse = None;
     let mut last_rmse_before = 0.0_f64;
 
     let fit_config = DistortionFitConfig::from(config);
@@ -631,14 +631,15 @@ fn multi_image_calibrate(
         // relative change — the latter stops runs whose RMSE has plateaued at a
         // level well above the absolute floor (e.g. hard multi-sector fits).
         const RMSE_REL_CONVERGENCE: f64 = 0.01; // 1% change between outers
-        let rmse_change = (last_rmse - rmse_after).abs();
-        let rmse_frac_change = if last_rmse > 1e-12 {
-            rmse_change / last_rmse
+        let Some(previous_rmse) = last_rmse.replace(rmse_after) else {
+            continue; // The first successful fit establishes the baseline.
+        };
+        let rmse_change = (previous_rmse - rmse_after).abs();
+        let rmse_frac_change = if previous_rmse > 1e-12 {
+            rmse_change / previous_rmse
         } else {
             0.0
         };
-
-        last_rmse = rmse_after;
 
         if rmse_frac_change < RMSE_REL_CONVERGENCE || rmse_change < config.convergence_threshold_px
         {
@@ -651,6 +652,14 @@ fn multi_image_calibrate(
             break;
         }
     }
+
+    // Without a successful global fit the initial model is just the identity.
+    let last_rmse = last_rmse.filter(|rmse| rmse.is_finite()).ok_or_else(|| {
+        crate::Error::InvalidInput(
+            "calibrate_camera: no distortion fit completed (too few matched points or no convergence)"
+                .into(),
+        )
+    })?;
 
     // Build final CameraModel. Polynomial: crpix comes out of the order-0
     // terms. Radial: crpix stays [0, 0] (the optical-axis position lives
@@ -667,15 +676,6 @@ fn multi_image_calibrate(
         parity_flip,
         distortion,
     };
-
-    // `last_rmse` is still its f64::MAX sentinel if no global fit ever
-    // completed (e.g. every outer iteration bailed on too-few pooled points):
-    // the camera model above is the identity anchor, not a real calibration.
-    if !last_rmse.is_finite() {
-        return Err(crate::Error::InvalidInput(
-            "calibrate_camera: no distortion fit completed (too few matched points)".into(),
-        ));
-    }
 
     let n_inliers = final_mask.iter().filter(|&&m| m).count();
 

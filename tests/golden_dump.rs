@@ -1,5 +1,5 @@
 //! Golden solve dump: solves a deterministic set of synthetic fields and
-//! writes every solution (quaternion, FOV, match count, p-value, residuals,
+//! writes every solution (quaternion, FOV, match count, score, residuals,
 //! parity, WCS, matched ids and centroid indices) to a text file, one line
 //! per field, so a refactor can be checked for bit-identical behavior.
 //!
@@ -11,7 +11,7 @@
 //! # ... make the change ...
 //! TETRA3_GOLDEN_OUT=/tmp/after.txt  cargo test --release --test golden_dump -- --ignored --nocapture
 //! diff /tmp/before.txt /tmp/after.txt
-//! # ignore the p-value column (e.g. after a verification-statistic change):
+//! # ignore the score column (e.g. after a verification-statistic change):
 //! diff <(sed 's/prob=[^ ]* //' /tmp/before.txt) <(sed 's/prob=[^ ]* //' /tmp/after.txt)
 //! ```
 //!

@@ -353,22 +353,16 @@ pub struct SolveConfig {
     // ── Matching & verification (both modes) ──
     /// Maximum match distance as a fraction of the FOV. Default 0.01.
     pub match_radius: f32,
-    /// False-positive probability budget for accepting a solution.
-    /// Default 1e-5.
+    /// Upper limit on the verification score. Default 1e-5.
     ///
-    /// Each candidate attitude's verification scores the field with a
-    /// per-star likelihood ratio Λ between "attitude right" and "attitude
-    /// wrong" (matched stars weighted by how closely they fit relative to
-    /// the measured catalog density, unmatched bright detections counting
-    /// against — see `solver::verify`); `1/Λ` bounds the probability that a
-    /// wrong attitude scores as well, i.e. it is a p-value. Candidate `k` of
-    /// a lost-in-space search is accepted when `p·k < match_threshold` — a
-    /// sequential Bonferroni correction over the candidates actually
-    /// tested, so the total false-accept probability of a full search stays
-    /// within a small (logarithmic) multiple of this budget. Tracking tests
-    /// a single hinted candidate against the budget directly. Raising this
-    /// (e.g. `1e-3`) accepts weaker evidence — useful for very sparse fields
-    /// at increased false-positive risk.
+    /// Close matches in sparse catalog regions carry more weight. Unmatched
+    /// bright detections count against the candidate. The score is the inverse
+    /// penalized likelihood ratio, multiplied by the 1-based candidate index
+    /// in lost-in-space mode. Tracking scores one candidate directly.
+    ///
+    /// The fit and verification reuse detections, so this threshold does
+    /// not guarantee a false-positive rate. Raising it (e.g. to `1e-3`) can
+    /// help sparse fields solve at the cost of more false matches.
     pub match_threshold: f64,
     /// Wall-clock timeout in milliseconds. None = no timeout. Default 5000.
     ///
@@ -673,10 +667,9 @@ pub struct Solution {
     pub p90e_rad: f32,
     /// Maximum angular residual (radians).
     pub max_err_rad: f32,
-    /// False-positive probability bound of the accepted match (lower is
-    /// better): `1/Λ` from the verification likelihood ratio, after the
-    /// multiple-comparison correction, as tested against
-    /// [`SolveConfig::match_threshold`].
+    /// Verification score tested against [`SolveConfig::match_threshold`].
+    /// Lower is better. Despite the field name, this score has no calibrated
+    /// probability interpretation.
     pub prob: f64,
     /// Wall-clock time spent solving, in milliseconds.
     pub solve_time_ms: f32,
