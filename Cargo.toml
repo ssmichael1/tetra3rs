@@ -75,7 +75,7 @@ hipparcos = ["std"]
 profile = ["std"]
 # Centroid extraction also pulls in numeris's imageproc (the SIMD separable
 # convolution behind the detection image). The `image` crate needs `std`.
-image = ["std", "dep:image", "numeris/imageproc"]
+image = ["std", "dep:image", "numeris/imageproc", "numeris/special"]
 # Multi-threaded centroid extraction via rayon. Parallelizes the full-image
 # passes, the block statistics and the per-region measurement; also enables
 # numeris's rayon imageproc paths (the detection convolution). Bit-identical

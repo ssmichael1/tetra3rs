@@ -55,6 +55,7 @@ use image::GenericImageView;
 mod background;
 mod detect;
 mod measure;
+mod psf;
 mod runs;
 
 /// Configuration for centroid extraction.
@@ -162,6 +163,15 @@ pub struct CentroidExtractionConfig {
     ///
     /// Default: None (automatic)
     pub detection_binning: Option<u32>,
+
+    /// Electrons per input count. Include stellar shot noise in position
+    /// covariance and PSF fit weights when supplied. Default: None.
+    pub gain_e_per_adu: Option<f64>,
+
+    /// Refine clean stars with a pixel-integrated Gaussian of fixed width
+    /// `psf_sigma`. Retain the windowed measurement if fitting fails.
+    /// Default: false.
+    pub fit_psf: bool,
 }
 
 impl Default for CentroidExtractionConfig {
@@ -177,6 +187,8 @@ impl Default for CentroidExtractionConfig {
             max_elongation: Some(3.0),
             reject_hot_pixels: true,
             detection_binning: None,
+            gain_e_per_adu: None,
+            fit_psf: false,
         }
     }
 }

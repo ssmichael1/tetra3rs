@@ -110,16 +110,39 @@ A star whose window does not fit inside the frame (closer than about `3 × psf_s
 | Field | Meaning |
 |---|---|
 | `x`, `y` | Position in pixels, origin at the image center, +X right, +Y down (see [Coordinate Conventions](coordinates.md)) |
-| `brightness` (Rust: `mass`) | Flux above background, from the same Gaussian weighting. The list is sorted on it |
+| `brightness` (Rust: `mass`) | Estimated flux above background. The list is sorted on it |
 | `cov` | 2×2 covariance of the **position**, px² — how well the star is located |
 | `shape` | 2×2 intensity second moments, px² — how big and how round the star is |
 
 `cov` and `shape` are easy to confuse and differ by orders of magnitude:
 
 - **`shape`** describes the star. For a round star its diagonal is about `psf_sigma²` — 2.25 px² for a 1.5 px PSF — whatever the brightness. Its eigenvectors and eigenvalues give the orientation and axis lengths of an elongated detection. The solver does not use it.
-- **`cov`** describes the measurement. It is the variance of `x` and `y` implied by the measured background noise, and it shrinks as the star gets brighter: from around 0.2 px² for a star near a 5σ threshold down to 10⁻⁴ px² and below for a bright one (a hundredth of a pixel). The solver folds it into each star's match tolerance. It accounts for background noise only — not the star's own photon noise, and not pixel-response or PSF-model errors, which set the floor for very bright stars.
+- **`cov`** describes the measurement. It is the variance of `x` and `y` implied by the measured background noise, and it shrinks as the star gets brighter: from around 0.2 px² for a star near a 5σ threshold down to 10⁻⁴ px² and below for a bright one (a hundredth of a pixel). The solver folds it into each star's match tolerance. By default this accounts for background noise only. Supply the gain to include stellar photon noise. Pixel-response and PSF-model errors still set a floor for bright stars.
 
 To draw a star's outline, use `shape`. To weight a fit or judge a residual, use `cov`.
+
+### Optional photon noise and PSF fitting
+
+Set `gain_e_per_adu` to the number of electrons per input count, or 1 for
+images in electrons. Scale the gain if you rescale the image. For source
+signal S above background, the additional variance in counts squared is
+S / gain. The windowed estimator assumes a Gaussian source matched to the
+window. A center of mass uses the measured shape and electron count, so
+clipping makes its uncertainty approximate. Gain alone leaves positions,
+fluxes and shapes unchanged.
+
+For isolated, undersampled stars, try `fit_psf=True` with a calibrated
+`psf_sigma` in raw pixels. The fit integrates a circular Gaussian over each
+pixel and solves for position, total flux and a constant background. The
+width stays fixed. When supplied, gain also sets the shot-noise weights
+using the predicted signal. The fitted covariance accounts for uncertainty
+in the flux and background. Shape still comes from the windowed moments.
+
+This extra fit runs before brightness truncation and can be expensive in
+crowded fields. Blends and incorrect widths can bias the result. Repaired
+stars and center-of-mass measurements keep their original estimates.
+If the fit fails, leaves the frame margin or moves over 1.5 pixels, the
+windowed estimate is retained.
 
 ### Saturated and very broad objects
 
@@ -269,6 +292,8 @@ Python keyword arguments of `extract_centroids` / `CentroidExtractor.extract`; t
 | `max_pixels` | 10,000 | Regions larger than this are dropped whole |
 | `max_elongation` | 3.0 | Maximum major/minor axis ratio (None = disabled) |
 | `reject_hot_pixels` | True | Reject detections much narrower than the PSF, and keep a hot pixel on or beside a star out of its measurement |
+| `gain_e_per_adu` | None | Positive electrons per count for stellar shot noise |
+| `fit_psf` | False | Refine with a pixel-integrated Gaussian of fixed width |
 | `detection_binning` | None | 1 = full resolution, 2 = binned 2×2, None = automatic |
 | `threads` (Python only) | None | Worker threads (None = all cores) |
 

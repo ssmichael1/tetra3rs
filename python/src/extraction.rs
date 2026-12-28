@@ -285,6 +285,9 @@ impl PyExtractionResult {
 ///         its four neighbours inside a star's window as their mean, so a hot
 ///         pixel on or beside a star neither shifts nor hides it. Turn off for
 ///         severely undersampled data (PSF FWHM below ~1.2 px). Default True.
+///     gain_e_per_adu: Positive electrons per count for source shot noise.
+///     fit_psf: Refine clean positions and fluxes with a pixel-integrated
+///         Gaussian of fixed width psf_sigma. Defaults to False.
 ///     detection_binning: 1 detects at full resolution, 2 on the frame
 ///         binned 2x2 (about twice as fast overall; costs roughly a tenth of
 ///         the detection signal-to-noise for a PSF sigma >= 1.25 px and
@@ -314,6 +317,8 @@ impl PyExtractionResult {
     max_elongation = Some(3.0),
     reject_hot_pixels = true,
     detection_binning = None,
+    gain_e_per_adu = None,
+    fit_psf = false,
     threads = None,
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -329,6 +334,8 @@ pub(crate) fn extract_centroids(
     max_elongation: Option<f32>,
     reject_hot_pixels: bool,
     detection_binning: Option<u32>,
+    gain_e_per_adu: Option<f64>,
+    fit_psf: bool,
     threads: Option<usize>,
 ) -> PyResult<PyExtractionResult> {
     PyCentroidExtractor::new().extract(
@@ -343,6 +350,8 @@ pub(crate) fn extract_centroids(
         max_elongation,
         reject_hot_pixels,
         detection_binning,
+        gain_e_per_adu,
+        fit_psf,
         threads,
     )
 }
@@ -400,6 +409,8 @@ impl PyCentroidExtractor {
         max_elongation = Some(3.0),
         reject_hot_pixels = true,
         detection_binning = None,
+        gain_e_per_adu = None,
+        fit_psf = false,
         threads = None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -416,6 +427,8 @@ impl PyCentroidExtractor {
         max_elongation: Option<f32>,
         reject_hot_pixels: bool,
         detection_binning: Option<u32>,
+        gain_e_per_adu: Option<f64>,
+        fit_psf: bool,
         threads: Option<usize>,
     ) -> PyResult<PyExtractionResult> {
         let config = CentroidExtractionConfig {
@@ -429,6 +442,8 @@ impl PyCentroidExtractor {
             max_elongation,
             reject_hot_pixels,
             detection_binning,
+            gain_e_per_adu,
+            fit_psf,
         };
         let (width, height) = image_to_f32(image, &mut self.pixels)?;
         let pixels = &self.pixels;
