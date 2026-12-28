@@ -4,6 +4,24 @@
 use super::{median_f32, midpoint_f32, par};
 use crate::prelude::*;
 
+/// Tangent plane of the interpolated sky at the detection peak.
+/// Slopes are in counts per raw pixel, including for binned detection.
+#[derive(Clone, Copy)]
+pub(super) struct Sky {
+    pub level: f32,
+    pub slope: [f32; 2],
+}
+
+#[cfg(test)]
+impl From<f32> for Sky {
+    fn from(level: f32) -> Self {
+        Self {
+            level,
+            slope: [0.; 2],
+        }
+    }
+}
+
 /// A coarse grid of per-block values with bilinear interpolation between
 /// block centers.
 ///
@@ -147,8 +165,8 @@ fn for_each_sample(
 /// detection pixel `(x, y)` covers the `bin × bin` raw pixels at
 /// `(x·bin, y·bin)`.
 #[derive(Clone, Copy)]
-pub(super) struct RawFrame<'a> {
-    pub pixels: &'a [f32],
+pub(super) struct RawFrame<'a, T> {
+    pub pixels: &'a [T],
     pub width: usize,
     pub bin: usize,
     /// White-noise σ of the detection image per unit raw-pixel σ.
@@ -308,13 +326,13 @@ impl BlockStats {
     /// neighbours' level. A `block` larger than the image is one block the
     /// size of the image (the subsample spacing follows the block size, so
     /// an oversized block would otherwise be sampled at a single pixel).
-    pub(super) fn measure(
+    pub(super) fn measure<T: super::Pixel>(
         s: &[f32],
         w: usize,
         h: usize,
         block: usize,
         sigma_floor: f32,
-        raw: Option<RawFrame<'_>>,
+        raw: Option<RawFrame<'_, T>>,
     ) -> Self {
         let block = block.clamp(1, w.max(h));
         let nx = w.div_ceil(block);
@@ -361,7 +379,7 @@ impl BlockStats {
                     vals[bx].push(r);
                 }
                 if let Some(raw) = raw {
-                    let p = raw.pixels[y * raw.bin * raw.width + x * raw.bin];
+                    let p = raw.pixels[y * raw.bin * raw.width + x * raw.bin].into();
                     if p.is_finite() {
                         raw_vals[bx].push(p);
                     }
@@ -484,11 +502,24 @@ impl BlockGrid {
     /// Interpolated value at `(x, row)` given `row_params(row)`. `x` must
     /// be a column of the image the grid was built for.
     #[inline]
-    pub(super) fn value_at(&self, x: usize, (by0, by1, fy): (usize, usize, f32)) -> f32 {
+    pub(super) fn value_at(&self, x: usize, row: (usize, usize, f32)) -> f32 {
+        self.sky_at(x, row, 1).level
+    }
+
+    pub(super) fn sky_at(&self, x: usize, (by0, by1, fy): (usize, usize, f32), bin: usize) -> Sky {
         let (bx0, bx1) = (self.cols.bx0[x] as usize, self.cols.bx1[x] as usize);
         let g0 = self.grid[by0 * self.nx + bx0] * (1.0 - fy) + self.grid[by1 * self.nx + bx0] * fy;
         let g1 = self.grid[by0 * self.nx + bx1] * (1.0 - fy) + self.grid[by1 * self.nx + bx1] * fy;
-        g0 * self.cols.omfx[x] + g1 * self.cols.fx[x]
+        let dy0 = self.grid[by1 * self.nx + bx0] - self.grid[by0 * self.nx + bx0];
+        let dy1 = self.grid[by1 * self.nx + bx1] - self.grid[by0 * self.nx + bx1];
+        let scale = 1.0 / (self.block * bin) as f32;
+        Sky {
+            level: g0 * self.cols.omfx[x] + g1 * self.cols.fx[x],
+            slope: [
+                (g1 - g0) * scale,
+                (dy0 * self.cols.omfx[x] + dy1 * self.cols.fx[x]) * scale,
+            ],
+        }
     }
 
     /// Value at column `x` of the row blended into `row_blend` by
@@ -543,12 +574,22 @@ fn black_level(vals: &mut [f32]) -> Option<f32> {
 /// A fixed stride can follow a single diagonal (4097 on a 4096² frame).
 /// Sample one jittered pixel per tile instead. A local, fixed xorshift32
 /// sequence keeps the positions independent of frame content and threading.
-pub(super) fn frame_levels(pixels: &[f32], w: usize, h: usize) -> (f32, Option<f32>) {
+pub(super) fn frame_levels<T: super::Pixel>(
+    pixels: &[T],
+    w: usize,
+    h: usize,
+) -> (f32, Option<f32>) {
     const SIDE: usize = 64;
     const BUDGET: usize = SIDE * SIDE;
     let mut vals = Vec::with_capacity(pixels.len().min(BUDGET));
     if pixels.len() <= BUDGET {
-        vals.extend(pixels.iter().copied().filter(|v| v.is_finite()));
+        vals.extend(
+            pixels
+                .iter()
+                .copied()
+                .map(Into::into)
+                .filter(|v| v.is_finite()),
+        );
     } else {
         // On narrow frames spend the unused sample budget along the long axis.
         let nx = w.min(BUDGET / h.min(SIDE));
@@ -567,7 +608,7 @@ pub(super) fn frame_levels(pixels: &[f32], w: usize, h: usize) -> (f32, Option<f
             for col in 0..nx {
                 let x = pick(col, nx, w);
                 let y = pick(row, ny, h);
-                let v = pixels[y * w + x];
+                let v = pixels[y * w + x].into();
                 if v.is_finite() {
                     vals.push(v);
                 }

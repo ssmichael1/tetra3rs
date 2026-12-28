@@ -10,6 +10,40 @@ The parameter `psf_sigma` specifies the approximate Gaussian width of the
 point spread function (PSF) in detector pixels. It sets the spatial scale
 for detection and measurement.
 
+## Starting from camera frames
+
+Pass a single grayscale plane in sensor counts. For a Bayer mosaic, first
+produce a luminance plane. Use the sensor's actual clipping level when
+known, for example 4095 for a right-aligned 12-bit sensor that clips at
+full scale. If the camera gain is unknown, leave it unset.
+
+```python
+import tetra3rs
+
+extractor = tetra3rs.CentroidExtractor()
+result = extractor.extract(frame, saturation_level=4095)
+```
+
+Python takes a snapshot before releasing the GIL. A NumPy `uint16` frame
+uses two bytes per pixel for that snapshot. A native-endian C-contiguous
+array gives the fastest copy. Strided views and big-endian FITS arrays
+also work.
+
+```rust
+use tetra3::{CentroidExtractionConfig, CentroidExtractor};
+
+let config = CentroidExtractionConfig {
+    saturation_level: Some(4095.0),
+    ..Default::default()
+};
+let mut extractor = CentroidExtractor::new();
+let result = extractor.extract_from_pixels(&frame, width, height, &config)?;
+```
+
+Rust borrows the packed row-major slice (`u8`, `u16`, `i16` or `f32`).
+Both APIs convert integer samples during detection and measurement.
+Reuse the extractor across frames to keep the working buffers.
+
 ## Pipeline Overview
 
 The pipeline **detects on a smoothed copy of the frame and measures on the raw pixels**:
@@ -91,9 +125,17 @@ A region only says which pixels belong together. The stars are its **local maxim
 - The **brightest peak** of a region is always measured.
 - A **fainter peak** in the same region has to show that it is a separate star rather than noise or structure on a bright neighbour's wing. It must settle on its own position (not slide into the neighbour), lie at least `2 × psf_sigma` from every star already accepted, and — in a local fit of a Gaussian on a constant pedestal — have an amplitude that is significant against the noise and at least half the pedestal it sits on. On a bright star's wing the pedestal is the wing, which is what stops wings from spawning false companions.
 
-So close pairs are separated automatically; there is no deblending switch. The limit is resolution: two stars closer than a few `psf_sigma` have a single maximum in the smoothed image and come out as one centroid, near the brighter star but pulled toward its companion.
+Two stars that share a single maximum in the smoothed image
+usually produce one centroid. Its position can be biased toward the fainter
+star even when its reported position uncertainty is small.
 
 ## 5. Measurement
+
+The extractor uses the slope of the interpolated background at each peak
+to subtract a local plane. This prevents a sloping sky from pulling a
+position toward the brighter side of the window. The PSF fit removes the
+same slope and fits the remaining constant offset. Broad regions measured
+by center of mass use the background grid across the whole region.
 
 Each candidate is measured on the **raw pixels** with an iterative Gaussian-windowed centroid. Starting from the peak, the position is repeatedly moved to the centroid of the background-subtracted pixels weighted by a Gaussian window centered on the current estimate:
 
@@ -282,7 +324,7 @@ The worker threads live in pools owned by the extension, never in a process-glob
 
 ### Reusing buffers across frames (`CentroidExtractor`)
 
-`extract_centroids` allocates its full-image working buffers fresh on every call. The allocation itself is cheap, but the first touch of each page is not. In a frame loop, `CentroidExtractor` keeps those buffers between calls (resizing only when the frame size changes) and gives bit-identical results:
+`extract_centroids` allocates its full-image working buffers fresh on every call. The allocation itself is cheap, but the first touch of each page is not. In a frame loop, `CentroidExtractor` reuses those buffers and gives bit-identical results. Keep frame size and dtype consistent for the best reuse. To measure the full Python call including the snapshot, run `python examples/centroid_bench.py` after rebuilding the extension.
 
 ```python
 extractor = tetra3rs.CentroidExtractor()
@@ -290,7 +332,7 @@ for frame in frames:
     result = extractor.extract(frame, psf_sigma=1.5, max_centroids=100)
 ```
 
-`extract()` takes exactly the arguments of `extract_centroids`. Use one extractor per thread. (Rust: `CentroidExtractor::extract_from_raw` / `extract_from_image`.)
+`extract()` takes exactly the arguments of `extract_centroids`. Use one extractor per thread. (Rust: `CentroidExtractor::extract_from_pixels` / `extract_from_raw` / `extract_from_image`.)
 
 ## Configuration Reference
 
@@ -341,7 +383,8 @@ Python keyword arguments of `extract_centroids` / `CentroidExtractor.extract`; t
 !!! warning "Changed: one extraction pipeline"
     This pipeline replaces both the earlier connected-component extractor and `extract_centroids_fast`, which no longer exists. If you are updating code:
 
-    - `min_pixels`, `matched_filter_sigma`, `max_sharpness` and `deblend` are gone. Use `psf_sigma` in place of `matched_filter_sigma`, `reject_hot_pixels` in place of `max_sharpness`; close pairs are always separated.
+    - `min_pixels` is gone. Use `psf_sigma` in place of `matched_filter_sigma` and `reject_hot_pixels` in place of `max_sharpness`.
+    - The `deblend` option is gone. Peak separation runs automatically.
     - `local_bg_block_size` is now `bg_block_size` and cannot be `None`.
     - `sigma_threshold` is a cut on the star's matched-filter signal-to-noise ratio, so values tuned for the old extractor need retuning (they will be too high; see [What `sigma_threshold` means](#what-sigma_threshold-means)).
     - `Centroid.cov` is now the covariance of the **position**; the intensity moments it used to hold are in `Centroid.shape`.

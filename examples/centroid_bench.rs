@@ -12,13 +12,16 @@
 //! T3_PSF=2.5 T3_ONLY=full cargo run --release --features image --example centroid_bench
 //! ```
 //!
-//! Each configuration (`auto`, `full` = full-resolution detection, `binned`,
+//! Each configuration (`auto`,
+//! `full` = full-resolution detection, `binned`,
 //! `auto-sat` = with a saturation level) is run on every scene. Columns:
 //! `rms/axis` is the per-axis RMS position error of the stars found within
 //! 1.5 px of truth; `robust σ` the same from the median error; `cov σ` what
 //! the reported `Centroid::cov` predicts. A `false` detection is one not
 //! matched to any true star (a second detection on a star counts).
 //! Matching is one-to-one. A pair is resolved only if both members match.
+//! The stricter pair score requires both errors to be ≤0.25 px. The
+//! isolated-star bound is a reference only for blended or shot-noisy data.
 //! For isolated stars, phase bias is the largest absolute mean signed
 //! error in eight subpixel phase bins, pooling x and y (in pixels).
 //! Timings pool seven timed extractions per frame after one warm-up,
@@ -29,8 +32,10 @@
 //!   given to the extractor (default: the true value)
 //! - `T3_SHOT=1` adds star photon noise to the SNR scene (gain 1 e⁻/ADU)
 //! - `T3_SIZE` frame side (default 2048); `T3_FRAMES` frames per scene
-//!   (default 3); `T3_ONLY=name` runs one configuration
+//!   (default 3); `T3_ONLY=auto,full` compares selected configurations
 //! - `T3_ELONG` `max_elongation` (default 3.0; 0 disables)
+//! - `T3_SEED` first frame index (default 0), `T3_SCENE` limits to one scene.
+//! - `T3_GAIN` electrons per count for fitting, unset by default.
 //! - `T3_CHECKSUM=1` prints a checksum of every result (to compare builds);
 //!   `T3_FALSEMAP=1` lists each false detection on stderr
 
@@ -115,10 +120,14 @@ impl SceneBuilder {
     }
 
     fn add_star(&mut self, x: f64, y: f64, flux: f64, group: usize) {
-        let r = (6.0 * self.sigma_psf).ceil() as i64 + 1;
+        self.add_profile(x, y, flux, group, self.sigma_psf);
+    }
+
+    fn add_profile(&mut self, x: f64, y: f64, flux: f64, group: usize, sigma_x: f64) {
+        let r = (6.0 * self.sigma_psf.max(sigma_x)).ceil() as i64 + 1;
         let (xi, yi) = (x.round() as i64, y.round() as i64);
         let fx: Vec<f64> = (xi - r..=xi + r)
-            .map(|i| pixel_frac(i, x, self.sigma_psf))
+            .map(|i| pixel_frac(i, x, sigma_x))
             .collect();
         for row in yi - r..=yi + r {
             if row < 0 || row >= self.h as i64 {
@@ -211,6 +220,38 @@ fn snr_scene(size: usize, sigma_psf: f64, seed: u64, gradient: f32, shot: bool) 
     b.finish(name, groups, &mut rng, gradient, shot, None)
 }
 
+// One binary per twenty systems. Components are 4 px apart, so their
+// 1.5 px matching discs are disjoint and the ordinary scorer suffices.
+fn mixed_scene(size: usize, sigma: f64, seed: u64) -> Scene {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut b = SceneBuilder::new(size, size, sigma);
+    for y in 0..size / 64 {
+        for x in 0..size / 64 {
+            let col = (64 * x + 32) as f64 + rng.random::<f64>();
+            let row = (64 * y + 32) as f64 + rng.random::<f64>();
+            let pair = (y * (size / 64) + x) % 20 == 0;
+            b.add_star(col, row, b.flux_for_snr(100.), usize::from(pair));
+            if pair {
+                let angle = rng.random::<f64>() * std::f64::consts::TAU;
+                b.add_star(
+                    col + 4. * angle.cos(),
+                    row + 4. * angle.sin(),
+                    b.flux_for_snr(60.),
+                    1,
+                );
+            }
+        }
+    }
+    b.finish(
+        "mixed",
+        vec!["single".into(), "binary members".into()],
+        &mut rng,
+        0.,
+        false,
+        None,
+    )
+}
+
 /// Stars at SNR 50 with 400 hot pixels scattered between them.
 fn hot_scene(size: usize, sigma_psf: f64, seed: u64) -> Scene {
     let mut rng = StdRng::seed_from_u64(seed);
@@ -238,8 +279,17 @@ fn hot_scene(size: usize, sigma_psf: f64, seed: u64) -> Scene {
 
 const PAIR_SEPS: [f64; 6] = [2.0, 3.0, 4.0, 5.0, 7.0, 10.0];
 
-/// Pairs (SNR 100 and 60) at a range of separations.
-fn pair_scene(size: usize, sigma_psf: f64, seed: u64) -> Scene {
+/// Fixed separations, randomized orientation and pixel phase. The noisy
+/// scene adds a gradient and photon noise to the nominal read-noise SNR.
+fn pair_scene(size: usize, sigma_psf: f64, seed: u64, name: &str) -> Scene {
+    let (ratio, snr, gradient, shot) = match name {
+        "pairs" => (0.6, 100., 0., false),
+        "equal" => (1., 100., 0., false),
+        "contrast" => (0.2, 100., 0., false),
+        "faint" => (0.6, 30., 0., false),
+        "noisy" => (0.6, 150., 100., true),
+        _ => unreachable!(),
+    };
     let mut rng = StdRng::seed_from_u64(seed);
     let mut b = SceneBuilder::new(size, size, sigma_psf);
     let cell = 64usize;
@@ -256,13 +306,54 @@ fn pair_scene(size: usize, sigma_psf: f64, seed: u64) -> Scene {
                 0.5 * PAIR_SEPS[g] * ang.cos(),
                 0.5 * PAIR_SEPS[g] * ang.sin(),
             );
-            let f = b.flux_for_snr(100.0);
+            let f = b.flux_for_snr(snr);
             b.add_star(x - dx, y - dy, f, g);
-            b.add_star(x + dx, y + dy, 0.6 * f, g);
+            b.add_star(x + dx, y + dy, ratio * f, g);
         }
     }
     let groups = PAIR_SEPS.iter().map(|s| format!("sep{s:>4}")).collect();
-    b.finish("pairs", groups, &mut rng, 0.0, false, None)
+    b.finish(name, groups, &mut rng, gradient, shot, None)
+}
+
+// Elongated singles can be mistaken for pairs even at high SNR. The
+// correlated control adds a horizontal two-tap readout kernel to blank sky.
+fn control(size: usize, sigma: f64, seed: u64, elongated: bool) -> Scene {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut b = SceneBuilder::new(size, size, sigma);
+    if elongated {
+        let ratios = [1.15, 1.35, 1.6, 2.0];
+        for y in 0..size / 40 {
+            for x in 0..size / 40 {
+                let g = (x + y) % ratios.len();
+                let flux = b.flux_for_snr(if y % 2 == 0 { 100. } else { 500. });
+                b.add_profile(
+                    (40 * x + 20) as f64 + rng.random::<f64>(),
+                    (40 * y + 20) as f64 + rng.random::<f64>(),
+                    flux,
+                    g,
+                    sigma * ratios[g],
+                );
+            }
+        }
+        b.finish(
+            "elongated",
+            ratios.iter().map(|r| format!("axis {r}")).collect(),
+            &mut rng,
+            0.,
+            false,
+            None,
+        )
+    } else {
+        let mut scene = b.finish("correlated", vec![], &mut rng, 0., false, None);
+        for row in scene.pixels.chunks_exact_mut(size) {
+            for i in (1..size).rev() {
+                row[i] = BG_LEVEL
+                    + ((row[i] - BG_LEVEL) + (row[i - 1] - BG_LEVEL))
+                        * std::f32::consts::FRAC_1_SQRT_2;
+            }
+        }
+        scene
+    }
 }
 
 const SAT_FACTORS: [f64; 4] = [0.5, 2.0, 10.0, 50.0];
@@ -311,6 +402,7 @@ struct GroupScore {
     crlb_sq_sum: f64,
     pairs: usize,
     resolved: usize,
+    precise: usize,
     phase: [(f64, usize); 8],
 }
 
@@ -407,7 +499,10 @@ fn score(scene: &Scene, sigma_psf: f64, dets: &[Centroid], acc: &mut Score) {
     // The scene generator puts each binary in its own isolated cell.
     // If both stars prefer the same detection, try both assignment orders.
     // Maximize the number matched first, then minimize squared distance.
-    let binary = scene.name == "pairs";
+    let binary = matches!(
+        scene.name.as_str(),
+        "pairs" | "equal" | "contrast" | "faint" | "noisy"
+    );
     for stars in scene.truth.chunks(if binary { 2 } else { 1 }) {
         let g = &mut acc.groups[stars[0].group];
         let mut found = [near(&stars[0], &used, None), None];
@@ -429,6 +524,7 @@ fn score(scene: &Scene, sigma_psf: f64, dets: &[Centroid], acc: &mut Score) {
                 }
             }
             g.pairs += 1;
+            g.precise += usize::from(found.iter().all(|p| p.is_some_and(|(_, d)| d <= 0.25)));
             g.resolved += usize::from(found.iter().all(Option::is_some));
         }
         g.n_truth += stars.len();
@@ -484,6 +580,9 @@ fn extractors(sigma_psf: f32) -> Vec<(&'static str, Extractor)> {
     };
     let base = CentroidExtractionConfig {
         psf_sigma: env_f32("T3_CFG_PSF", sigma_psf),
+        gain_e_per_adu: std::env::var("T3_GAIN")
+            .ok()
+            .map(|g| g.parse().expect("invalid gain")),
         max_elongation: Some(env_f32("T3_ELONG", 3.0)).filter(|e| *e > 0.0),
         ..Default::default()
     };
@@ -527,31 +626,55 @@ fn main() {
         cfg!(feature = "parallel")
     );
 
-    type SceneFn = Box<dyn Fn(u64) -> Scene>;
+    let first = std::env::var("T3_SEED")
+        .ok()
+        .map_or(0, |s| s.parse::<u64>().unwrap());
+    let filter = std::env::var("T3_SCENE").ok();
     let sp = sigma_psf as f64;
-    let scene_fns: Vec<SceneFn> = vec![
-        Box::new(move |s| snr_scene(size, sp, s, 0.0, shot)),
-        Box::new(move |s| snr_scene(size, sp, s, 600.0, true)),
-        Box::new(move |s| hot_scene(size, sp, 100 + s)),
-        Box::new(move |s| pair_scene(size, sp, 200 + s)),
-        Box::new(move |s| saturated_scene(size, sp, 300 + s)),
+    let names = [
+        "snr",
+        "mixed",
+        "gradient",
+        "hot",
+        "pairs",
+        "equal",
+        "contrast",
+        "faint",
+        "noisy",
+        "elongated",
+        "correlated",
+        "saturated",
     ];
-    let scenes: Vec<Vec<Scene>> = scene_fns
-        .iter()
-        .map(|f| (0..frames).map(f).collect())
-        .collect();
-
-    for (name, ex) in extractors(sigma_psf) {
-        if only.as_deref().is_some_and(|o| o != name) {
+    let configs = extractors(sigma_psf);
+    // Keep just one scene family resident, and compare on identical pixels.
+    for scene_name in names {
+        if filter.as_deref().is_some_and(|s| s != scene_name) {
             continue;
         }
-        println!("\n══ {name} ══");
-        for set in &scenes {
+        let set: Vec<_> = (first..first + frames)
+            .map(|s| match scene_name {
+                "mixed" => mixed_scene(size, sp, 500 + s),
+                "snr" => snr_scene(size, sp, s, 0., shot),
+                "gradient" => snr_scene(size, sp, s, 600., true),
+                "hot" => hot_scene(size, sp, 100 + s),
+                "saturated" => saturated_scene(size, sp, 300 + s),
+                "elongated" | "correlated" => control(size, sp, 400 + s, scene_name == "elongated"),
+                name => pair_scene(size, sp, 200 + s, name),
+            })
+            .collect();
+        for &(name, ref ex) in &configs {
+            if only
+                .as_deref()
+                .is_some_and(|o| !o.split(',').any(|opt| opt == name))
+            {
+                continue;
+            }
+            print!("{name:9} ");
             let mut acc = Score::default();
             let mut times = Vec::with_capacity(7 * set.len());
             let (mut psf_est, mut bg_sigma) = (None, 0.0);
             let mut checksum = 0u64;
-            for scene in set {
+            for scene in &set {
                 let (w, h) = (scene.w as u32, scene.h as u32);
                 let res = ex(&scene.pixels, w, h); // warm-up and scoring
                 for _ in 0..7 {
@@ -586,10 +709,11 @@ fn main() {
                 );
                 if g.pairs > 0 {
                     print!(
-                        "  resolved {}/{} ({:.1}%)",
+                        "  resolved {}/{} ({:.1}%)  both ≤0.25px {:.1}%",
                         g.resolved,
                         g.pairs,
-                        100.0 * g.resolved as f64 / g.pairs as f64
+                        100.0 * g.resolved as f64 / g.pairs as f64,
+                        100. * g.precise as f64 / g.pairs as f64
                     );
                 }
                 if g.n_found == 0 {
@@ -666,6 +790,12 @@ mod tests {
         let g = &acc.groups[0];
         assert_eq!((g.n_found, g.resolved, acc.false_pos), (2, 1, 1));
         assert_eq!(g.errs, [1., 1.25]);
+    }
+
+    #[test]
+    fn precise_pairs_require_two_accurate_centers() {
+        assert_eq!(pair_score(&[-1.2, 1.1]).groups[0].precise, 1);
+        assert_eq!(pair_score(&[-1.2, 1.3]).groups[0].precise, 0);
     }
 
     #[test]

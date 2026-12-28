@@ -4,7 +4,7 @@
 use numeris::imageproc::{convolve2d_separable_into, gaussian_kernel_1d, BorderMode};
 use numeris::DynMatrix;
 
-use super::background::{frame_levels, BlockGrid, BlockStats, RawFrame};
+use super::background::{frame_levels, BlockGrid, BlockStats, RawFrame, Sky};
 use super::measure::{elongation, measure, unwindowed_shape, HotPixelTest, Measurement, Window};
 use super::{
     median_f32, par, runs, sort_and_truncate_by_mass, CentroidExtractionConfig,
@@ -116,8 +116,8 @@ fn validate(cfg: &CentroidExtractionConfig, w: usize, h: usize) -> Result<usize>
 /// Fill `det` (`wd × hd`) with the frame binned `b × b` (mean), replacing
 /// non-finite values by the previous finite value in their row — one such
 /// pixel would otherwise spread over the whole smoothing footprint.
-fn build_detection_image(
-    pixels: &[f32],
+fn build_detection_image<T: super::Pixel>(
+    pixels: &[T],
     w: usize,
     b: usize,
     (wd, hd): (usize, usize),
@@ -132,6 +132,7 @@ fn build_detection_image(
             let mut ok = true;
             if b == 1 {
                 for (o, &p) in out.iter_mut().zip(&pixels[r * w..r * w + wd]) {
+                    let p = p.into();
                     *o = p;
                     ok &= p.is_finite();
                 }
@@ -141,7 +142,7 @@ fn build_detection_image(
                 let (top, _) = top.as_chunks::<2>();
                 let (bot, _) = bot.as_chunks::<2>();
                 for ((o, t), u) in out.iter_mut().zip(top).zip(bot) {
-                    let v = 0.25 * ((t[0] + t[1]) + (u[0] + u[1]));
+                    let v = 0.25 * ((t[0].into() + t[1].into()) + (u[0].into() + u[1].into()));
                     *o = v;
                     ok &= v.is_finite();
                 }
@@ -161,8 +162,8 @@ fn build_detection_image(
 }
 
 /// Run the pipeline on a `width × height` row-major frame.
-pub(super) fn extract(
-    pixels: &[f32],
+pub(super) fn extract<T: super::Pixel>(
+    pixels: &[T],
     width: u32,
     height: u32,
     cfg: &CentroidExtractionConfig,
@@ -338,9 +339,9 @@ struct Star {
 }
 
 /// Read-only inputs shared by every region of one extraction.
-struct Ctx<'a> {
+struct Ctx<'a, T> {
     /// Raw frame (`w × h`).
-    raw: &'a [f32],
+    raw: &'a [T],
     /// Smoothed detection image (`wd × hd`, binned `b × b`).
     s: &'a [f32],
     /// Background level and per-block noise σ of the detection image.
@@ -364,7 +365,7 @@ struct Ctx<'a> {
 /// estimate.
 const PSF_ESTIMATE_MIN_SNR: f64 = 30.0;
 
-impl Ctx<'_> {
+impl<T: super::Pixel> Ctx<'_, T> {
     /// Whether detection pixel `(c, r)` is a local maximum of the smoothed
     /// image over its 8-neighbourhood. Ties go to the pixel that comes
     /// first in raster order, so a flat plateau yields a few candidates
@@ -402,7 +403,7 @@ impl Ctx<'_> {
         let b = self.b;
         (r * b..r * b + b).any(|rr| {
             (c * b..c * b + b).any(|cc| {
-                let p = self.raw[rr * self.w + cc];
+                let p = self.raw[rr * self.w + cc].into();
                 p.is_finite()
                     && p >= sat
                     && self.hot.is_none_or(|test| {
@@ -415,8 +416,8 @@ impl Ctx<'_> {
     }
 
     /// Background level and raw-pixel noise σ at detection pixel `(c, r)`.
-    fn local_stats(&self, c: usize, r: usize) -> (f32, f64) {
-        let bg = self.level.value_at(c, self.level.row_params(r));
+    fn local_stats(&self, c: usize, r: usize) -> (Sky, f64) {
+        let bg = self.level.sky_at(c, self.level.row_params(r), self.b);
         let sigma = self.sigma[self.level.block_index(c, r)] as f64 * self.raw_noise_per_det;
         (bg, sigma)
     }
@@ -466,7 +467,7 @@ impl Ctx<'_> {
         // test, and a little more room to settle than the others.
         let (pc, pr) = (pc as usize, pr as usize);
         let (bg, sigma_raw) = self.local_stats(pc, pr);
-        let saturated = self.saturated(pc, pr, bg, sigma_raw);
+        let saturated = self.saturated(pc, pr, bg.level, sigma_raw);
         let primary = if saturated {
             None
         } else {
@@ -490,13 +491,13 @@ impl Ctx<'_> {
         // region yields that one centroid.
         let on_plateau = primary.is_some_and(|m| m.mean_var() > 0.8 * s2 || !m.converged);
         if saturated || on_plateau {
-            out.extend(self.region_com(region_runs, bg, sigma_raw));
+            out.extend(self.region_com(region_runs, sigma_raw));
             return;
         }
         accepted.clear();
         if let Some(p) = primary {
             accepted.push((p.x, p.y));
-            out.extend(self.finish(&p, sigma_raw, weights));
+            out.extend(self.finish(&p, sigma_raw, bg.slope, weights));
         }
 
         // ── Fainter peaks ──
@@ -527,7 +528,7 @@ impl Ctx<'_> {
                 continue;
             }
             accepted.push((m.x, m.y));
-            out.extend(self.finish(&m, sigma_raw, weights));
+            out.extend(self.finish(&m, sigma_raw, bg.slope, weights));
         }
     }
 
@@ -570,7 +571,13 @@ impl Ctx<'_> {
 
     /// Apply the shape and border gates to a windowed measurement and turn
     /// it into a star.
-    fn finish(&self, m: &Measurement, sigma_raw: f64, weights: &mut Vec<f64>) -> Option<Star> {
+    fn finish(
+        &self,
+        m: &Measurement,
+        sigma_raw: f64,
+        slope: [f32; 2],
+        weights: &mut Vec<f64>,
+    ) -> Option<Star> {
         let s2 = self.win.sigma2;
         if !self.in_frame(m.x, m.y) {
             return None;
@@ -607,7 +614,7 @@ impl Ctx<'_> {
                 (self.w, self.h),
                 (m.x, m.y, initial_flux),
                 sigma,
-                sigma_raw,
+                (sigma_raw, slope),
                 gain,
                 weights,
             )
@@ -640,7 +647,7 @@ impl Ctx<'_> {
     /// The elongation gate applies here too, saturated or not: a star whose
     /// charge has bled far along a column has a center of mass that can be
     /// pixels from the star, and is better dropped than trusted.
-    fn region_com(&self, region_runs: &[u32], bg: f32, sigma_raw: f64) -> Option<Star> {
+    fn region_com(&self, region_runs: &[u32], sigma_raw: f64) -> Option<Star> {
         let (w, b) = (self.w, self.b);
         let (mut s0, mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         // Noise term of the position variance: Σ (offset from the mean)².
@@ -656,12 +663,14 @@ impl Ctx<'_> {
             for r in run.row as usize * b..(run.row as usize + 1) * b {
                 let dy = r as f64 - rr;
                 for c in run.c0 as usize * b..(run.c1 as usize + 1) * b {
-                    let p = self.raw[r * w + c];
+                    let p = self.raw[r * w + c].into();
                     // Missing flux would bias the center of mass. Check
                     // before clamping, since max(0) masks NaNs.
                     if !p.is_finite() {
                         return None;
                     }
+                    // A broad region can span several background blocks.
+                    let bg = self.level.value_at(c / b, self.level.row_params(r / b));
                     let d = (p - bg).max(0.0) as f64;
                     let dx = c as f64 - rc;
                     s0 += d;

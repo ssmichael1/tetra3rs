@@ -189,7 +189,7 @@ fn missing_pixel_in_the_wing_preserves_position() {
     let win = Window::new(1.5);
     // sqrt(4² + 2²) is just outside the 2.75σ core (4.125 px).
     f.signal[34 * f.w + 36] = f32::NAN;
-    let m = measure(&f.signal, (64, 64), 0., (32., 32.), &win, 1., None).unwrap();
+    let m = measure(&f.signal, (64, 64), 0.0, (32., 32.), &win, 1., None).unwrap();
     assert!((m.x - 32.).hypot(m.y - 32.) < 0.001);
 }
 
@@ -486,7 +486,7 @@ fn quantization_step_sees_integer_data_only() {
     assert!(frame_levels(&cont, 256, 256).0 < 0.05 * READ_NOISE);
     let ints: Vec<f32> = cont.iter().map(|p| p.round()).collect();
     assert_eq!(frame_levels(&ints, 256, 256).0, 1.0);
-    assert_eq!(frame_levels(&[7.0; 100], 10, 10).0, 0.0);
+    assert_eq!(frame_levels(&[7.0_f32; 100], 10, 10).0, 0.0);
     assert_eq!(frame_levels(&[f32::NAN; 100], 10, 10), (0.0, None));
 }
 
@@ -508,7 +508,7 @@ fn block_stats_recover_level_and_noise_on_a_slope() {
     let (w, h) = (512usize, 384usize);
     // 0.5 ADU/px along y: 32 ADU across a block, against σ = 2.
     let px = Frame::new(w, h, 1.5).render_with(&mut rng, |_, v| 50.0 + 0.5 * 384.0 * v, |_, _| 2.0);
-    let stats = BlockStats::measure(&px, w, h, 64, 0.0, None);
+    let stats = BlockStats::measure::<f32>(&px, w, h, 64, 0.0, None);
     assert!(
         (stats.sigma_global / 2.0 - 1.0).abs() < 0.1,
         "σ {}",
@@ -984,12 +984,14 @@ fn image_entry_point_matches_raw() {
     let mut rng = StdRng::seed_from_u64(103);
     let mut f = Frame::new(256, 200, 1.5);
     f.lattice(50, 300.0, &mut rng);
-    let px16: Vec<u16> = f
+    let mut px16: Vec<u16> = f
         .render(&mut rng)
         .iter()
         .map(|p| p.round() as u16)
         .collect();
     let raw: Vec<f32> = px16.iter().map(|&p| p as f32).collect();
+    // ImageBuffer allows unused storage beyond the last image row.
+    px16.extend([u16::MAX; 8]);
     let img = image::DynamicImage::ImageLuma16(
         image::ImageBuffer::from_raw(f.w as u32, f.h as u32, px16).unwrap(),
     );
@@ -1099,5 +1101,68 @@ fn saturated_hot_pixels_do_not_bypass_rejection() {
         cfg.reject_hot_pixels = false;
         let dets = positions(&run(&pixels, f.w, f.h, &cfg));
         assert!(dets.iter().any(|&(x, y)| (x - 43.0).hypot(y - 130.0) < 0.1));
+    }
+}
+
+#[test]
+fn tilted_sky_does_not_pull_the_centroid() {
+    let mut frame = Frame::new(320, 320, 1.5);
+    frame.star(146.3, 174.7, 3000.);
+    for (i, p) in frame.signal.iter_mut().enumerate() {
+        *p += 500. + (i % 320) as f32 * 2. - (i / 320) as f32;
+    }
+    for b in [1, 2] {
+        for fit_psf in [false, true] {
+            let cfg = CentroidExtractionConfig {
+                detection_binning: Some(b),
+                fit_psf,
+                ..Default::default()
+            };
+            let res = run(&frame.signal, 320, 320, &cfg);
+            let (x, y) = positions(&res)[0];
+            assert!(
+                (x - 146.3).hypot(y - 174.7) < 0.005,
+                "{b} {fit_psf}: {x} {y}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_buffers_match_float_counts_across_reuse() {
+    let mut rng = StdRng::seed_from_u64(472);
+    let mut frame = Frame::new(257, 199, 1.5);
+    frame.lattice(40, 65., &mut rng);
+    let image = frame.render(&mut rng);
+    let mut extractor = CentroidExtractor::new();
+    for bin in [1, 2] {
+        let cfg = CentroidExtractionConfig {
+            detection_binning: Some(bin),
+            fit_psf: true,
+            gain_e_per_adu: Some(2.),
+            ..Default::default()
+        };
+        let signed: Vec<_> = image.iter().map(|p| p.round() as i16 - 200).collect();
+        let bytes: Vec<_> = image.iter().map(|p| p.round() as u8).collect();
+        compare(&mut extractor, &signed, &cfg);
+        compare(&mut extractor, &bytes, &cfg);
+        assert!(extractor
+            .extract_from_pixels(&bytes[1..], 257, 199, &cfg)
+            .is_err());
+    }
+
+    fn compare<T: Pixel>(
+        extractor: &mut CentroidExtractor,
+        pixels: &[T],
+        cfg: &CentroidExtractionConfig,
+    ) {
+        let raw: Vec<_> = pixels.iter().copied().map(Into::into).collect();
+        let expected = run(&raw, 257, 199, cfg);
+        let actual = extractor
+            .extract_from_pixels(pixels, 257, 199, cfg)
+            .unwrap();
+        assert!(!actual.centroids.is_empty());
+        assert_eq!(actual.centroids, expected.centroids);
+        assert_eq!(actual.threshold, expected.threshold);
     }
 }

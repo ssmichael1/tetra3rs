@@ -25,6 +25,7 @@
 //! Requires the `image` feature.
 //!
 //! Entry points:
+//! - [`CentroidExtractor::extract_from_pixels`] for packed u8, u16, i16 or f32 frames.
 //! - [`extract_centroids_from_raw`] for row-major grayscale `f32` pixels
 //!   (FITS, camera SDK output, …).
 //! - [`extract_centroids_from_image`] for an already-decoded
@@ -51,6 +52,10 @@ use crate::centroid::Centroid;
 use crate::error::{Error, Result};
 use crate::prelude::*;
 use image::GenericImageView;
+
+// Convert only when binning or reading a measurement window.
+trait Pixel: Copy + Sync + Into<f32> {}
+impl<T: Copy + Sync + Into<f32>> Pixel for T {}
 
 mod background;
 mod detect;
@@ -319,6 +324,17 @@ impl CentroidExtractor {
         config: &CentroidExtractionConfig,
     ) -> Result<CentroidExtractionResult> {
         let (width, height) = img.dimensions();
+        // ImageBuffer may own trailing storage beyond the image extent.
+        let n = width as usize * height as usize;
+        match img {
+            image::DynamicImage::ImageLuma8(g) => {
+                return self.extract_from_pixels(&g.as_raw()[..n], width, height, config)
+            }
+            image::DynamicImage::ImageLuma16(g) => {
+                return self.extract_from_pixels(&g.as_raw()[..n], width, height, config)
+            }
+            _ => {}
+        }
         to_grayscale_f32_into(img, &mut self.gray);
         detect::extract(&self.gray, width, height, config, &mut self.scratch)
     }
@@ -327,6 +343,19 @@ impl CentroidExtractor {
     pub fn extract_from_raw(
         &mut self,
         pixels: &[f32],
+        width: u32,
+        height: u32,
+        config: &CentroidExtractionConfig,
+    ) -> Result<CentroidExtractionResult> {
+        self.extract_from_pixels(pixels, width, height, config)
+    }
+
+    /// Extract directly from a tightly packed row-major grayscale sensor buffer.
+    /// Accepts u8, u16, i16 and f32 without allocating a float copy. Counts
+    /// retain their original units, including for saturation and gain.
+    pub fn extract_from_pixels<T: Copy + Sync + Into<f32>>(
+        &mut self,
+        pixels: &[T],
         width: u32,
         height: u32,
         config: &CentroidExtractionConfig,
@@ -522,13 +551,9 @@ fn to_grayscale_f32_into(img: &image::DynamicImage, out: &mut Vec<f32>) {
     use image::DynamicImage;
     out.clear();
     match img {
-        // 8-bit grayscale: read the buffer directly (the `to_luma8()`
-        // fallback below would clone it first). Alpha is dropped, exactly
-        // as the Luma8 conversion does.
-        DynamicImage::ImageLuma8(g) => out.extend(g.as_raw().iter().map(|&v| v as f32)),
+        // Plain grayscale images go directly to extract_from_pixels.
         DynamicImage::ImageLumaA8(g) => out.extend(g.pixels().map(|p| p.0[0] as f32)),
         // 16-bit images: cast to f32 (values keep their native [0, 65535] range)
-        DynamicImage::ImageLuma16(g) => out.extend(g.as_raw().iter().map(|&v| v as f32)),
         DynamicImage::ImageLumaA16(g) => out.extend(g.pixels().map(|p| p.0[0] as f32)),
         DynamicImage::ImageRgb16(rgb) => out.extend(rgb.pixels().map(|p| {
             let [r, g, b] = p.0;

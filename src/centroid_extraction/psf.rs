@@ -35,12 +35,12 @@ fn axis(start: usize, center: f64, sigma: f64, out: &mut [(f64, f64)]) {
 /// windowed position and flux. The source variance in each pixel is
 /// (windowed flux / gain) times its initial integrated PSF fraction.
 /// Return None on inadequate support, degeneracy or loss of convergence.
-pub(super) fn fit(
-    raw: &[f32],
+pub(super) fn fit<T: super::Pixel>(
+    raw: &[T],
     dims: (usize, usize),
     initial: (f64, f64, f64),
     sigma: f64,
-    noise: f64,
+    (noise, slope): (f64, [f32; 2]),
     gain: Option<f64>,
     weights: &mut Vec<f64>,
 ) -> Option<Fit> {
@@ -100,13 +100,17 @@ pub(super) fn fit(
         let mut weight_iter = weights.iter();
         for (j, &(py, dy)) in ys[..n].iter().enumerate() {
             let start = (y0 + j) * w + x0;
-            for (&pixel, &(px, dx)) in raw[start..start + n].iter().zip(&xs[..n]) {
+            for (i, (&pixel, &(px, dx))) in raw[start..start + n].iter().zip(&xs[..n]).enumerate() {
                 // Advance even for masked pixels to keep the support aligned.
                 let weight = weight_iter.next().copied().unwrap_or(uniform);
+                let pixel = pixel.into();
                 if !pixel.is_finite() {
                     continue;
                 }
-                let value = pixel as f64 - *offset.get_or_insert(pixel as f64);
+                // The fitted pedestal absorbs the constant at the window origin.
+                let corrected =
+                    pixel as f64 - slope[0] as f64 * i as f64 - slope[1] as f64 * j as f64;
+                let value = corrected - *offset.get_or_insert(corrected);
                 let psf = px * py;
                 let weight = if retry {
                     (variance + shot * psf).recip()
@@ -216,7 +220,16 @@ mod tests {
         let mut raw = frame(8.23, 7.64, 0.7);
         raw[8 * 17 + 9] = f32::NAN;
         raw[7 * 17 + 7] = f32::INFINITY;
-        let f = fit(&raw, (17, 17), (8., 8., 30000.), 0.7, 5., None, &mut vec![]).unwrap();
+        let f = fit(
+            &raw,
+            (17, 17),
+            (8., 8., 30000.),
+            0.7,
+            (5., [0.; 2]),
+            None,
+            &mut vec![],
+        )
+        .unwrap();
         assert!((f.x - 8.23).hypot(f.y - 7.64) < 1e-5);
         assert!((f.flux - 30000.).abs() < 0.1);
         assert_eq!(f.cov[0][1], f.cov[1][0]);
@@ -232,7 +245,7 @@ mod tests {
                 (17, 17),
                 (8., 8., 30000.),
                 1.5,
-                noise,
+                (noise, [0.; 2]),
                 gain,
                 &mut vec![],
             )
@@ -251,14 +264,23 @@ mod tests {
         let raw = frame(8.23, 7.64, 0.7);
         let mut weights = Vec::new();
         let seed = (8.20, 7.66, 30000.);
-        let f = fit(&raw, (17, 17), seed, 0.7, 5., Some(2.), &mut weights).unwrap();
+        let f = fit(
+            &raw,
+            (17, 17),
+            seed,
+            0.7,
+            (5., [0.; 2]),
+            Some(2.),
+            &mut weights,
+        )
+        .unwrap();
         assert!((f.x - 8.23).hypot(f.y - 7.64) < 1e-5);
         // Independent quadrature at the initial position, before either update.
         let model = frame(seed.0, seed.1, 0.7);
         let center = (model[8 * 17 + 8] as f64 - 125.) / 2.;
         assert_eq!(weights.len(), 49);
         assert!((weights[24] * (25. + center) - 1.).abs() < 1e-5);
-        let unweighted = fit(&raw, (17, 17), seed, 0.7, 5., None, &mut weights).unwrap();
+        let unweighted = fit(&raw, (17, 17), seed, 0.7, (5., [0.; 2]), None, &mut weights).unwrap();
         assert!(weights.is_empty());
         assert!(unweighted.cov[0][0] < f.cov[0][0]);
     }
@@ -272,7 +294,7 @@ mod tests {
                 (17, 17),
                 (8., 8., flux),
                 0.7,
-                5.,
+                (5., [0.; 2]),
                 Some(1.),
                 &mut vec![],
             )
@@ -287,7 +309,17 @@ mod tests {
     #[test]
     fn rejects_bad_support_and_distant_peaks() {
         let raw = frame(10.5, 8., 1.5);
-        let run = |p: &[f32], (x, y)| fit(p, (17, 17), (x, y, 30000.), 1.5, 5., None, &mut vec![]);
+        let run = |p: &[f32], (x, y)| {
+            fit(
+                p,
+                (17, 17),
+                (x, y, 30000.),
+                1.5,
+                (5., [0.; 2]),
+                None,
+                &mut vec![],
+            )
+        };
         assert!(run(&raw, (1., 8.)).is_none());
         assert!(run(&raw, (8., 8.)).is_none());
         assert!(run(&raw[..20], (8., 8.)).is_none());
