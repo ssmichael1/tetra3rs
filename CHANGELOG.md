@@ -6,6 +6,7 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 ### Fixed
 
+- WCS refinement now fits the final star matches before reporting attitude, residuals, and covariance. ([#90](https://github.com/ssmichael1/tetra3rs/pull/90))
 - Multi-image calibration now returns an error when no distortion fit completes or successful solves split evenly on parity. With a strict majority, calibration still excludes images of the opposite parity. ([#88](https://github.com/ssmichael1/tetra3rs/pull/88))
 - Multi-image calibration skips failed distortion inversions while preserving the original centroid indices. ([#89](https://github.com/ssmichael1/tetra3rs/pull/89))
 - Corrected the interpretation of the verification score (`Solution.prob` in Rust, `SolveResult.probability` in Python). Lower scores indicate stronger evidence. The score and `match_threshold` provide no guaranteed false-positive rate. Scoring and defaults are unchanged. ([#88](https://github.com/ssmichael1/tetra3rs/pull/88))
