@@ -8,6 +8,7 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 - Multi-image calibration now returns an error when no distortion fit completes or successful solves split evenly on parity. With a strict majority, calibration still excludes images of the opposite parity. ([#88](https://github.com/ssmichael1/tetra3rs/pull/88))
 - Corrected the interpretation of the verification score (`Solution.prob` in Rust, `SolveResult.probability` in Python). Lower scores indicate stronger evidence. The score and `match_threshold` provide no guaranteed false-positive rate. Scoring and defaults are unchanged. ([#88](https://github.com/ssmichael1/tetra3rs/pull/88))
+- Centroid extraction samples across the frame so a diagonal artifact cannot dominate the global noise estimate on 4096 × 4096 images. ([#91](https://github.com/ssmichael1/tetra3rs/pull/91))
 
 ## 0.15.0 - 2026-12-24
 
