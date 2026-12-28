@@ -499,7 +499,7 @@ impl PySolveFailure {
 impl PySolveFailure {
     /// Why the solve produced no solution: ``'no_match'`` (all pattern
     /// combinations exhausted), ``'timeout'`` (``solve_timeout_ms`` reached),
-    /// ``'too_few'`` (fewer than 4 usable centroids), or
+    /// ``'too_few'`` (too few usable centroids for the selected mode), or
     /// ``'invalid_config'`` (degenerate camera model or non-finite matching
     /// parameters — nothing was searched).
     #[getter]

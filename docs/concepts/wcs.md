@@ -23,10 +23,16 @@ $$
 
 where $\xi$ and $\eta$ are gnomonic tangent-plane coordinates in radians, and $(\Delta x, \Delta y)$ are pixel offsets from the projection origin (`crpix`, i.e. the geometric image center by default).
 
-The CD matrix encodes pixel scale, rotation, and any skew. For a camera with uniform pixel scale and no skew, the CD matrix elements give:
+For a uniform scale, the length of the first CD column gives radians per
+pixel, $\sqrt{CD_{11}^2 + CD_{21}^2}$. Use `result.roll_deg` for the
+camera roll. A single ratio of matrix elements loses quadrant information.
 
-- **Pixel scale**: $\sqrt{CD_{11}^2 + CD_{21}^2}$ radians/pixel
-- **Position angle**: $\arctan(-CD_{11} / CD_{21})$
+When exporting to a FITS header with degree units, convert the CD entries
+with `np.rad2deg`. For the same image dimensions and orientation, the
+one-based reference pixel is
+`result.crpix + np.array([(width + 1) / 2, (height + 1) / 2])`.
+Account for any distortion, cropping or axis flips separately. See the
+[inverse conversion](coordinates.md#pixel-coordinates).
 
 ## Pixel ↔ Sky Conversions
 
@@ -37,10 +43,12 @@ The CD matrix encodes pixel scale, rotation, and any skew. For a camera with uni
 ra, dec = result.pixel_to_world(x, y)
 
 # Sky to pixel (centered pixel coordinates)
-x, y = result.world_to_pixel(ra_deg, dec_deg)
+pixel = result.world_to_pixel(ra, dec)
+if pixel is not None:
+    x, y = pixel
 ```
 
-Both methods accept either scalar or numpy array inputs:
+For points behind the camera, `world_to_pixel` returns `None` for a scalar and NaNs in array results. Both methods also accept one-dimensional NumPy arrays:
 
 ```python
 import numpy as np
@@ -62,4 +70,7 @@ After the initial attitude solve (SVD), tetra3rs performs a constrained 3-DOF ta
 
 The pixel scale is locked to the value from the initial solve. Sigma-clipping rejects outlier matches during the refinement. This produces a more accurate WCS that minimizes residuals across all matched stars.
 
-The refined attitude is then re-verified at a match radius tied to the refined RMSE — final acceptance of a solve is decided on the refined solution, not the initial SVD estimate. See [Algorithm Overview](algorithm.md) for the verification statistics.
+Blind solving scores the refined matches again at a radius tied to the
+refined RMSE. [Tracking](tracking.md) checks the score after SVD and before
+WCS refinement. See [verification](algorithm.md#interpreting-the-verification-score)
+for how to interpret the score.

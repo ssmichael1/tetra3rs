@@ -19,6 +19,8 @@ on:
       - "mkdocs.yml"
       - "python/tetra3rs/*.pyi"
       - "tools/griffe_overloads.py"
+      - "tools/check_docs_examples.py"
+      - "examples/first_solve.rs"
       - ".github/workflows/docs-check.yml"
   workflow_dispatch:
 
@@ -79,6 +81,11 @@ jobs:
         run: |
           pip install -e .[test]
           pip install -r docs/requirements.txt
+
+      - name: Check percent notebooks and run README and Quick Start examples
+        run: |
+          python tools/check_docs_examples.py
+          cargo run --release --features image --example first_solve
 
       - name: Build docs (fail on any warning)
         run: mkdocs build --strict

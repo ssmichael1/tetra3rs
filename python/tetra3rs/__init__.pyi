@@ -385,7 +385,7 @@ class SolveResult:
 
     @property
     def crpix(self) -> npt.NDArray[np.float64]:
-        """Optical center offset from the geometric image center, in pixels [x, y]."""
+        """Projection offset from the geometric image center, in pixels [x, y]."""
         ...
 
     @overload
@@ -448,7 +448,7 @@ class SolveFailure:
 
         One of ``'no_match'`` (all pattern combinations exhausted),
         ``'timeout'`` (``solve_timeout_ms`` reached), ``'too_few'``
-        (fewer than 4 usable centroids), or ``'invalid_config'``
+        (too few usable centroids for the selected mode), or ``'invalid_config'``
         (degenerate camera model or non-finite matching parameters —
         nothing was searched).
         """
@@ -779,7 +779,7 @@ class SolverDatabase:
                 Origin is at the image center, +X right, +Y down.
             fov_estimate_deg: Estimated horizontal field of view in degrees.
             fov_estimate_rad: Estimated horizontal field of view in radians.
-                Exactly one of fov_estimate_deg or fov_estimate_rad must be provided.
+                Without camera_model, provide exactly one of fov_estimate_deg or fov_estimate_rad.
                 Used (with the image dimensions) to build a pinhole camera model
                 when camera_model is not given; ignored when it is — the model's
                 focal length then defines the FOV estimate.
@@ -841,7 +841,7 @@ class SolverDatabase:
                 runs the same verification + WCS refine path as lost-in-space.
                 Typical use case: video-rate tracking where each frame's solve
                 seeds the next. Succeeds with as few as 3 matched stars
-                (vs. 4 for LIS). On failure, falls back to lost-in-space
+                (LIS needs at least 5 usable centroids). On failure, falls back to lost-in-space
                 unless ``strict_hint=True``.
             hint_uncertainty_deg: Angular uncertainty of the attitude hint,
                 in degrees.
@@ -990,10 +990,8 @@ class SolverDatabase:
         - ``"polynomial"`` (default) — SIP-like polynomial of the given
           ``order``. Captures arbitrary 2D distortion including tangential
           and decentering terms; preferred for off-axis CCDs (e.g. TESS).
-        - ``"radial"`` — Brown-Conrady ``(k1, k2, k3)``. Three parameters
-          total — well-conditioned with few matches and the standard model
-          in computer-vision camera calibration. Assumes distortion is
-          symmetric about the optical center.
+        - ``"radial"`` — Brown-Conrady radial and tangential coefficients
+          ``(k1, k2, k3, p1, p2)`` fitted jointly with the optical center and focal scale.
 
         Args:
             solve_results: A SolveResult, or a list that may mix SolveResult

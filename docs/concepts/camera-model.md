@@ -17,7 +17,7 @@ The `CameraModel` encapsulates the mapping between pixel coordinates and tangent
 
 The `pixel_to_tanplane()` method applies the following steps:
 
-1. **Subtract CRPIX** — shift to optical-center-relative coordinates
+1. **Subtract CRPIX** — shift to projection-origin-relative coordinates
 2. **Undistort** — apply the inverse distortion model (if any)
 3. **Parity flip** — negate x if `parity_flip` is True
 4. **Divide by focal length** — convert from pixels to radians
@@ -46,7 +46,7 @@ The result is tangent-plane coordinates `(ξ, η)` in radians, suitable for gnom
         focal_length_px=11718.4,
         image_width=2048,
         image_height=1536,
-        crpix=[2.5, -1.3],       # optical center offset
+        crpix=[2.5, -1.3],       # projection offset
         parity_flip=True,         # mirrored image
     )
     ```
@@ -85,7 +85,7 @@ The returned `SolveResult` uses the camera model's distortion and parity for its
 
 ## Calibration
 
-Use `calibrate_camera()` to fit a camera model from one or more solved images. See [CalibrateResult](../api/calibrate-result.md) for details.
+Use `calibrate_camera()` to fit a camera model from one or more solved images. See the [calibration guide](../guide/calibration.md) for a complete example and [CalibrateResult](../api/calibrate-result.md) for fit statistics.
 
 The fit selects between two distortion models via the `model` parameter:
 
@@ -97,9 +97,8 @@ The fit selects between two distortion models via the `model` parameter:
   WCS pipelines.
 - `model="radial"`: full Brown-Conrady — three radial coefficients
   `(k1, k2, k3)` plus two tangential coefficients `(p1, p2)`, with the
-  optical center `(cx, cy)` fit jointly. Three-to-seven free parameters
-  total; well-conditioned with relatively few matches and the standard
-  model in computer-vision camera calibration.
+  optical center `(cx, cy)` and focal scale fitted jointly for a total
+  of eight parameters.
 
 A fit that cannot be trusted is an error rather than a result: a polynomial
 fit needs at least twice as many matched stars as it has coefficients per
