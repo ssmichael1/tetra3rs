@@ -6,15 +6,15 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 ### Added
 
-- Rust’s `CentroidExtractor::extract_from_pixels` accepts packed grayscale u8, u16, i16 and f32 frames.
+- Rust’s `CentroidExtractor::extract_from_pixels` accepts packed grayscale u8, u16, i16 and f32 frames. ([#101](https://github.com/ssmichael1/tetra3rs/pull/101))
 
 ### Changed
 
-- Rust and Python extract centroids from integer grayscale frames without a full-frame float copy.
+- Rust and Python extract centroids from integer grayscale frames without a full-frame float copy. ([#101](https://github.com/ssmichael1/tetra3rs/pull/101))
 
 ### Fixed
 
-- Centroid measurements account for local sky gradients that can bias star positions.
+- Centroid measurements account for local sky gradients that can bias star positions. ([#101](https://github.com/ssmichael1/tetra3rs/pull/101))
 
 ## 0.16.0 - 2026-12-28
 
