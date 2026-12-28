@@ -4,8 +4,13 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 ## Unreleased
 
+### Added
+
+- Centroid extraction accepts `gain_e_per_adu` for photon noise and `fit_psf` for pixel-integrated Gaussian refinement. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
+
 ### Changed
 
+- **Breaking:** Rust callers using exhaustive `CentroidExtractionConfig` literals must add `gain_e_per_adu: None` and `fit_psf: false` or use `..Default::default()`. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
 - Centroid extraction reuses Python conversion buffers, batches regions, skips repeated hot-pixel checks and partially sorts capped results. ([#96](https://github.com/ssmichael1/tetra3rs/pull/96))
 
 ### Fixed
