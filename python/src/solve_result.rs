@@ -157,7 +157,7 @@ impl PySolveResult {
         self.inner.max_err_rad.to_degrees() as f64 * 3600.0
     }
 
-    /// False-positive probability (lower is better).
+    /// Verification score (lower is better). This is not a calibrated probability.
     #[getter]
     fn probability(&self) -> f64 {
         self.inner.prob

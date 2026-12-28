@@ -21,12 +21,14 @@
 //!
 //! With the nearest prediction dominating the sum, the ratio for a centroid
 //! matched at distance `r` is `q · A/(n·2πσᵢ²) · exp(−r²/2σᵢ²) + (1 − q)`,
-//! and for an unmatched centroid `1 − q`. The product Λ over the tested
-//! centroids has expectation 1 under H₀ (each factor is a true likelihood
-//! ratio against the H₀ density), so by Markov's inequality
-//! `P_H₀(Λ ≥ t) ≤ 1/t`: **`1/Λ` is a valid p-value**, and the callers keep
-//! treating it as one (pre-gate, sequential multiple-comparison correction
-//! against `match_threshold`).
+//! and for an unmatched centroid `1 − q`. For fixed normalized models and independent
+//! observations, an exact joint likelihood ratio would have expectation
+//! one under H₀. Markov's inequality would then bound its upper tail.
+//! Here the greedy assignment approximates the mixture, and the same
+//! detections inform both the fit and the score. In particular, tracking
+//! fits its rotation by SVD and the refined search estimates both the
+//! rotation and the residual scale. The fixed-model argument therefore
+//! gives no p-value guarantee for the implemented score.
 //!
 //! `q` — the fraction of detections that are catalog stars — is not known
 //! a priori (a galaxy-cluster frame has bright detections that are not
@@ -37,9 +39,9 @@
 //! bright detection with no counterpart then costs `log(1 − q_bright)`,
 //! which is severe in a clean deep field and mild where the bright
 //! detections are demonstrably not stars, while faint misses are always
-//! cheap. Fitting two fractions from the data inflates Λ slightly; a BIC
-//! penalty of `½·ln(n_tested)` nats per fitted fraction is subtracted so the
-//! p-value stays conservative.
+//! cheap. The score is the reciprocal of the product of the factors,
+//! capped at one after subtracting a BIC penalty of `½·ln(n_used)` nats
+//! from the log product per nonempty class. This discourages overfitting.
 //!
 //! σᵢ combines the stage's expected residual (the coarse 4-star attitude is
 //! off by up to the match radius at the frame edges; the refined attitude by
@@ -109,12 +111,12 @@ impl SolverDatabase {
     /// is unchanged by aberration.
     ///
     /// Returns the matches `(centroid_local_idx, catalog_star_idx)` and the
-    /// false-positive probability bound `1/Λ` (a per-candidate p-value,
-    /// before any multiple-comparison correction by the caller).
+    /// inverse penalized likelihood score before any candidate-index
+    /// adjustment by the caller.
     ///
     /// `exclude` lists the *local* (brightness-rank) indices of the centroids
     /// that formed the attitude hypothesis (LIS passes its 4 pattern stars;
-    /// tracking passes none — its hint is independent of the centroids).
+    /// tracking passes none because it has no pattern stars).
     /// Those stars match by construction — with the measured-FOV rebuild
     /// they fit near-exactly, handing every ratio-passing candidate "free"
     /// matches — so they are left out of the statistic entirely.

@@ -12,7 +12,7 @@
 //! 4. If enough unique matches exist, run Wahba SVD for a refined rotation.
 //! 5. Hand off to the same verification + WCS refine path used by the LIS solver.
 //!
-//! This succeeds with as few as 3 matched stars (LIS needs 4) and is robust to
+//! This succeeds with as few as 3 matched stars (LIS needs at least 5) and is robust to
 //! pattern-hash failures from sparse / low-SNR fields.
 
 use super::clock::Instant;
@@ -168,9 +168,8 @@ impl SolverDatabase {
         }
 
         // ── Verification (same path as LIS) ──
-        // No excluded centroids: the attitude hypothesis comes from the
-        // caller's hint, not from any of the tested centroids, so every match
-        // is independent evidence.
+        // No pattern stars to exclude. The SVD above used the initial
+        // matches, so these observations can also have influenced the fit.
         let sigma_px = centroid_sigma_px(preprocessed, &sorted_indices);
         let (verify_matches, prob_mismatch) = self.verify_attitude(
             &rotation_matrix,
@@ -190,8 +189,7 @@ impl SolverDatabase {
             &mut match_scratch,
         );
 
-        // Same false-positive probability test as LIS, but without any
-        // multiple-comparison correction (a single candidate is tested).
+        // A single candidate needs no candidate-index penalty.
         if prob_mismatch >= config.match_threshold {
             debug!(
                 "Tracking: verification rejected (matches={}, prob={:.2e})",

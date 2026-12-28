@@ -164,11 +164,11 @@ impl PySolverDatabase {
     ///         Can be used instead of image_width/image_height.
     ///     fov_max_error: Maximum FOV error in degrees. None = no filtering.
     ///     match_radius: Match distance as fraction of FOV. Default 0.01.
-    ///     match_threshold: False-positive probability budget for accepting a
-    ///         solution (candidate p-values are tested against this with a
-    ///         sequential multiple-comparison correction). Raising it (e.g. 1e-3)
-    ///         accepts weaker evidence — useful for very sparse fields at
-    ///         increased false-positive risk. Default 1e-5.
+    ///     match_threshold: Upper limit on the verification score (default 1e-5).
+    ///         Lost-in-space multiplies the inverse penalized likelihood ratio by
+    ///         the candidate index starting at one. Tracking scores a single candidate.
+    ///         Raising the threshold can help sparse fields solve at the cost of
+    ///         more false matches. It does not guarantee a false-positive rate.
     ///     solve_timeout_ms: Wall-clock timeout in milliseconds. None = no
     ///         timeout. Default 5000.
     ///     max_patterns_checked: Maximum number of image 4-star patterns the
