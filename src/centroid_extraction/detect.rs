@@ -4,7 +4,7 @@
 use numeris::imageproc::{convolve2d_separable_into, gaussian_kernel_1d, BorderMode};
 use numeris::DynMatrix;
 
-use super::background::{black_level, quantization_step, BlockGrid, BlockStats, RawFrame};
+use super::background::{frame_levels, BlockGrid, BlockStats, RawFrame};
 use super::measure::{elongation, measure, unwindowed_shape, HotPixelTest, Measurement, Window};
 use super::{
     median_f32, par, runs, sort_and_truncate_by_mass, CentroidExtractionConfig,
@@ -209,8 +209,9 @@ pub(super) fn extract(
     // per-block σ follows noise that varies across the frame (vignetting,
     // stray light, a bright sky gradient).
     let block = (cfg.bg_block_size as usize / b).max(1);
-    let sigma_floor = quantization_step(pixels) * 0.288_675_13 * noise_gain;
-    let raw = black_level(pixels).map(|black_level| RawFrame {
+    let (step, black) = frame_levels(pixels, w, h);
+    let sigma_floor = step * 0.288_675_13 * noise_gain;
+    let raw = black.map(|black_level| RawFrame {
         pixels,
         width: w,
         bin: b,
