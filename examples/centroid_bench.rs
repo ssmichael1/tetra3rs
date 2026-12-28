@@ -18,6 +18,11 @@
 //! 1.5 px of truth; `robust σ` the same from the median error; `cov σ` what
 //! the reported `Centroid::cov` predicts. A `false` detection is one not
 //! matched to any true star (a second detection on a star counts).
+//! Matching is one-to-one. A pair is resolved only if both members match.
+//! For isolated stars, phase bias is the largest absolute mean signed
+//! error in eight subpixel phase bins, pooling x and y (in pixels).
+//! Timings pool seven timed extractions per frame after one warm-up,
+//! reporting the median and nearest-rank 95th percentile.
 //!
 //! Environment:
 //! - `T3_PSF` true PSF σ in px (default 1.5); `T3_CFG_PSF` the `psf_sigma`
@@ -233,7 +238,7 @@ fn hot_scene(size: usize, sigma_psf: f64, seed: u64) -> Scene {
 
 const PAIR_SEPS: [f64; 6] = [2.0, 3.0, 4.0, 5.0, 7.0, 10.0];
 
-/// Equal-brightness pairs (SNR 100 each) at a range of separations.
+/// Pairs (SNR 100 and 60) at a range of separations.
 fn pair_scene(size: usize, sigma_psf: f64, seed: u64) -> Scene {
     let mut rng = StdRng::seed_from_u64(seed);
     let mut b = SceneBuilder::new(size, size, sigma_psf);
@@ -303,7 +308,10 @@ struct GroupScore {
     errs: Vec<f64>,
     /// Σ predicted per-axis variance (from `cov`) over found.
     pred: f64,
-    crlb: f64,
+    crlb_sq_sum: f64,
+    pairs: usize,
+    resolved: usize,
+    phase: [(f64, usize); 8],
 }
 
 #[derive(Default)]
@@ -315,6 +323,29 @@ struct Score {
 }
 
 const MATCH_RADIUS: f64 = 1.5;
+
+impl GroupScore {
+    fn record_axis(&mut self, pos: f64, error: f64) {
+        let i = (pos.fract() * self.phase.len() as f64) as usize;
+        self.phase[i].0 += error;
+        self.phase[i].1 += 1;
+    }
+
+    fn phase_bias(&self) -> f64 {
+        self.phase
+            .iter()
+            .filter(|(_, n)| *n > 0)
+            .map(|(sum, n)| sum.abs() / *n as f64)
+            .fold(f64::NAN, f64::max)
+    }
+}
+
+fn timing_ms(times: &mut [f64]) -> (f64, f64) {
+    times.sort_unstable_by(f64::total_cmp);
+    let n = times.len();
+    let median = (times[(n - 1) / 2] + times[n / 2]) / 2.0;
+    (median, times[(95 * n).div_ceil(100) - 1])
+}
 
 fn score(scene: &Scene, sigma_psf: f64, dets: &[Centroid], acc: &mut Score) {
     let (cx, cy) = ((scene.w - 1) as f64 / 2.0, (scene.h - 1) as f64 / 2.0);
@@ -346,7 +377,9 @@ fn score(scene: &Scene, sigma_psf: f64, dets: &[Centroid], acc: &mut Score) {
         );
         grid[gy * gw + gx].push(i as u32);
     }
-    let near = |x: f64, y: f64, radius: f64| -> Option<(usize, f64)> {
+    let mut used = vec![false; dets.len()];
+    let near = |t: &Truth, used: &[bool], skip: Option<usize>| -> Option<(usize, f64)> {
+        let (x, y) = (t.x, t.y);
         let (gx, gy) = ((x / cell) as isize, (y / cell) as isize);
         let mut best: Option<(usize, f64)> = None;
         for yy in gy - 1..=gy + 1 {
@@ -355,9 +388,12 @@ fn score(scene: &Scene, sigma_psf: f64, dets: &[Centroid], acc: &mut Score) {
                     continue;
                 }
                 for &i in &grid[yy as usize * gw + xx as usize] {
+                    if used[i as usize] || skip == Some(i as usize) {
+                        continue;
+                    }
                     let (dx, dy) = (dets[i as usize].0 - x, dets[i as usize].1 - y);
                     let d = (dx * dx + dy * dy).sqrt();
-                    if d <= radius && best.is_none_or(|b| d < b.1) {
+                    if d <= MATCH_RADIUS && best.is_none_or(|b| d < b.1) {
                         best = Some((i as usize, d));
                     }
                 }
@@ -368,18 +404,47 @@ fn score(scene: &Scene, sigma_psf: f64, dets: &[Centroid], acc: &mut Score) {
     if acc.groups.len() < scene.groups.len() {
         acc.groups.resize(scene.groups.len(), GroupScore::default());
     }
-    let mut used = vec![false; dets.len()];
-    for t in &scene.truth {
-        let g = &mut acc.groups[t.group];
-        g.n_truth += 1;
-        // Read-noise CRLB per axis: σ_x = √(8π)·σ_psf²·σ_n / F.
-        g.crlb = (8.0 * std::f64::consts::PI).sqrt() * sigma_psf * sigma_psf * READ_NOISE as f64
-            / t.flux;
-        if let Some((i, d)) = near(t.x, t.y, MATCH_RADIUS) {
+    // The scene generator puts each binary in its own isolated cell.
+    // If both stars prefer the same detection, try both assignment orders.
+    // Maximize the number matched first, then minimize squared distance.
+    let binary = scene.name == "pairs";
+    for stars in scene.truth.chunks(if binary { 2 } else { 1 }) {
+        let g = &mut acc.groups[stars[0].group];
+        let mut found = [near(&stars[0], &used, None), None];
+        if let [a, b] = stars {
+            found[1] = near(b, &used, None);
+            if let [Some((i, da)), Some((j, db))] = found {
+                if i == j {
+                    let alt_a = near(a, &used, Some(i));
+                    let alt_b = near(b, &used, Some(i));
+                    // A miss costs more than any two valid distances.
+                    let cost = |m: Option<(usize, f64)>| {
+                        m.map_or(3.0 * MATCH_RADIUS.powi(2), |(_, d)| d * d)
+                    };
+                    if da * da + cost(alt_b) <= db * db + cost(alt_a) {
+                        found[1] = alt_b;
+                    } else {
+                        found[0] = alt_a;
+                    }
+                }
+            }
+            g.pairs += 1;
+            g.resolved += usize::from(found.iter().all(Option::is_some));
+        }
+        g.n_truth += stars.len();
+        for (t, matched) in stars.iter().zip(found) {
+            let Some((i, d)) = matched else { continue };
             g.n_found += 1;
             g.sq += d * d;
             g.errs.push(d);
             g.pred += pred[i];
+            // Pool the per-axis read-noise bounds across both fluxes.
+            let crlb =
+                (8.0 * std::f64::consts::PI).sqrt() * sigma_psf * sigma_psf * READ_NOISE as f64
+                    / t.flux;
+            g.crlb_sq_sum += crlb * crlb;
+            g.record_axis(t.x, dets[i].0 - t.x);
+            g.record_axis(t.y, dets[i].1 - t.y);
             used[i] = true;
         }
     }
@@ -453,6 +518,7 @@ fn main() {
     let shot = env_f32("T3_SHOT", 0.0) > 0.0;
     let size = env_f32("T3_SIZE", 2048.0) as usize;
     let frames = env_f32("T3_FRAMES", 3.0) as u64;
+    assert!(frames > 0, "T3_FRAMES must be positive");
     let only = std::env::var("T3_ONLY").ok();
 
     println!(
@@ -482,18 +548,17 @@ fn main() {
         println!("\n══ {name} ══");
         for set in &scenes {
             let mut acc = Score::default();
-            let mut best_ms = f64::INFINITY;
+            let mut times = Vec::with_capacity(7 * set.len());
             let (mut psf_est, mut bg_sigma) = (None, 0.0);
             let mut checksum = 0u64;
             for scene in set {
                 let (w, h) = (scene.w as u32, scene.h as u32);
-                let mut res = None;
+                let res = ex(&scene.pixels, w, h); // warm-up and scoring
                 for _ in 0..7 {
                     let t = Instant::now();
-                    res = Some(ex(&scene.pixels, w, h));
-                    best_ms = best_ms.min(t.elapsed().as_secs_f64() * 1e3);
+                    let _result = ex(&scene.pixels, w, h);
+                    times.push(t.elapsed().as_secs_f64() * 1e3);
                 }
-                let res = res.unwrap();
                 for c in &res.centroids {
                     for v in [c.x, c.y, c.mass.unwrap_or(0.0)] {
                         checksum = checksum.rotate_left(5) ^ v.to_bits() as u64;
@@ -504,35 +569,111 @@ fn main() {
                 score(scene, sp, &res.centroids, &mut acc);
             }
             let s0 = &set[0];
+            let (median_ms, p95_ms) = timing_ms(&mut times);
             println!(
-                "── {:<9} {:6.2} ms   detections {:>6}   false {:>5}   on hot {:>3}   psf est {:?}   noise {:.2}",
-                s0.name, best_ms, acc.n_det, acc.false_pos, acc.on_hot, psf_est, bg_sigma
+                "── {:<9} median {median_ms:.2} ms   p95 {p95_ms:.2} ms   detections {:>6}   false {:>5}   on hot {:>3}   psf est {:?}   noise {:.2}",
+                s0.name, acc.n_det, acc.false_pos, acc.on_hot, psf_est, bg_sigma
             );
             if std::env::var_os("T3_CHECKSUM").is_some() {
                 println!("   checksum {checksum:016x}");
             }
             for (g, label) in acc.groups.iter().zip(&s0.groups) {
+                print!(
+                    "   {label}  found {:>4}/{:<4} {:5.1}%",
+                    g.n_found,
+                    g.n_truth,
+                    100.0 * g.n_found as f64 / g.n_truth.max(1) as f64
+                );
+                if g.pairs > 0 {
+                    print!(
+                        "  resolved {}/{} ({:.1}%)",
+                        g.resolved,
+                        g.pairs,
+                        100.0 * g.resolved as f64 / g.pairs as f64
+                    );
+                }
+                if g.n_found == 0 {
+                    println!();
+                    continue;
+                }
                 let mut errs = g.errs.clone();
                 errs.sort_by(|a, b| a.total_cmp(b));
-                let med = errs.get(errs.len() / 2).copied().unwrap_or(f64::NAN);
+                let med = (errs[(errs.len() - 1) / 2] + errs[errs.len() / 2]) / 2.0;
                 let bad = errs.iter().filter(|&&e| e > 0.5).count();
                 // Per-axis RMS, and a robust per-axis σ from the median
                 // radial error (Rayleigh: median = 1.1774 σ).
-                let rms = (g.sq / (2.0 * g.n_found.max(1) as f64)).sqrt();
+                let n = g.n_found as f64;
+                let rms = (g.sq / (2.0 * n)).sqrt();
                 let robust = med / 1.1774;
+                let crlb = (g.crlb_sq_sum / n).sqrt();
+                let predicted = (g.pred / n).sqrt();
+                if s0.name == "snr" {
+                    print!("  phase bias {:.4}", g.phase_bias());
+                }
                 println!(
-                    "   {label}  found {:>4}/{:<4} {:5.1}%  rms/axis {:.4}  robust σ {:.4}  ({:4.2}× CRLB {:.4})  >0.5px {:>3}  cov σ {:.4}",
-                    g.n_found,
-                    g.n_truth,
-                    100.0 * g.n_found as f64 / g.n_truth.max(1) as f64,
-                    rms,
-                    robust,
-                    robust / g.crlb,
-                    g.crlb,
-                    bad,
-                    (g.pred / g.n_found.max(1) as f64).sqrt()
+                    "  rms/axis {rms:.4}  robust σ {robust:.4}  ({:.2}× CRLB {crlb:.4})  >0.5px {bad:>3}  cov σ {predicted:.4}  RMS/σ {:.2}",
+                    robust / crlb, rms / predicted
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pair_score(xs: &[f32]) -> Score {
+        let mut builder = SceneBuilder::new(33, 33, 1.5);
+        builder.add_star(15., 16., 100., 0);
+        builder.add_star(17., 16., 60., 0);
+        let scene = builder.finish(
+            "pairs",
+            vec!["sep 2".into()],
+            &mut StdRng::seed_from_u64(1),
+            0.,
+            false,
+            None,
+        );
+        let dets: Vec<_> = xs
+            .iter()
+            .map(|&x| Centroid {
+                x,
+                y: 0.,
+                mass: None,
+                cov: None,
+                shape: None,
+            })
+            .collect();
+        let mut acc = Score::default();
+        score(&scene, 1.5, &dets, &mut acc);
+        acc
+    }
+
+    #[test]
+    fn unresolved_pair_counts_only_the_closest_member() {
+        let acc = pair_score(&[0.25]);
+        let g = &acc.groups[0];
+        assert_eq!((g.n_truth, g.n_found, g.pairs, g.resolved), (2, 1, 1, 0));
+        assert_eq!(g.errs, [0.75]);
+        assert_eq!(acc.false_pos, 0);
+    }
+
+    #[test]
+    fn use_alternate_match_and_count_duplicates() {
+        // Both prefer -0.25. Only the first star can use -2.
+        let acc = pair_score(&[-0.25, -2., -2.25]);
+        let g = &acc.groups[0];
+        assert_eq!((g.n_found, g.resolved, acc.false_pos), (2, 1, 1));
+        assert_eq!(g.errs, [1., 1.25]);
+    }
+
+    #[test]
+    fn timing_uses_median_and_nearest_rank() {
+        assert_eq!(timing_ms(&mut [1.]), (1., 1.));
+        let mut times: Vec<_> = (1..=20).rev().map(f64::from).collect();
+        assert_eq!(timing_ms(&mut times), (10.5, 19.));
+        times.push(1000.);
+        assert_eq!(timing_ms(&mut times), (11., 20.));
     }
 }
