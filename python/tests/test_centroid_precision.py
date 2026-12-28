@@ -8,8 +8,8 @@ import pytest
 import tetra3rs
 
 
-def scene(sigma, flux, *, poisson=False, side=12):
-    rng = np.random.default_rng(605)
+def scene(sigma, flux, *, poisson=False, side=12, seed=605):
+    rng = np.random.default_rng(seed)
     size = side * 24
     image = rng.normal(100, 3, (size, size))
     truth = {}
@@ -87,13 +87,25 @@ def test_fit_preserves_saturated_centers_and_thread_order():
     assert values(1, True, None) == values(4, True, None)
 
 
-@pytest.mark.parametrize("sigma, limit", [(0.65, 0.0041), (1.5, 0.0095)])
-def test_fast_fit_retains_precision_and_noise_scale(sigma, limit):
-    image, truth = scene(sigma, 30000, poisson=True, side=20)
-    rms, normalized = residuals(
-        image, truth, psf_sigma=sigma, gain_e_per_adu=1, fit_psf=True
-    )
-    # The narrow PSF uses a wider measurement window. Treating its
-    # windowed flux as a matched estimate overstates the shot noise.
-    assert rms < limit
+@pytest.mark.parametrize("sigma", [0.65, 1.5])
+def test_fast_fit_retains_precision_and_noise_scale(sigma):
+    # A single Poisson realization can fall either side of the expected RMS.
+    # Pool equally sized scenes and compare both methods on identical pixels.
+    flux = 30000
+    samples = []
+    for seed in range(605, 613):
+        image, truth = scene(sigma, flux, poisson=True, side=20, seed=seed)
+        options = dict(psf_sigma=sigma, gain_e_per_adu=1)
+        window, _ = residuals(image, truth, **options)
+        fitted, normalized = residuals(image, truth, fit_psf=True, **options)
+        samples.append((window, fitted, normalized))
+
+    window, fitted, normalized = np.sqrt(np.mean(np.square(samples), axis=0))
+    # Approximate per-axis photon noise including unit-pixel binning.
+    # Allow 5% for read noise and estimator loss, plus four standard errors
+    # of the RMS over 2 coordinates per star.
+    photon_rms = math.sqrt((sigma**2 + 1 / 12) / flux)
+    n_coords = 2 * len(truth) * len(samples)
+    assert fitted < photon_rms * (1.05 + 4 / math.sqrt(2 * n_coords))
+    assert fitted < 0.85 * window
     assert 0.88 < normalized < 1.08
