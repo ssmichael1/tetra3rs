@@ -156,7 +156,8 @@ impl HotPixelTest {
 /// truncated window biases the estimate toward the interior), the weighted
 /// flux is not positive, or the estimate drifts more than `max_drift`
 /// pixels from its start along either axis (the start was not a peak of its
-/// own). Non-finite pixels count as background. With `hot` — the test and
+/// own). Non-finite pixels invalidate the core (2.75 window σ) and count as
+/// background in the wings. With `hot` — the test and
 /// the raw-pixel noise σ — hot pixels in the window are replaced by the
 /// mean of their neighbours.
 pub(super) fn measure(
@@ -195,11 +196,13 @@ pub(super) fn measure(
         let mut c2s = [0.0_f32; WIN_MAX]; // Σ wy·i²·d
         let mut cds = [0.0_f32; WIN_MAX]; // Σ d
         let mut repaired = false;
+        let mut all_finite = true;
         for i in 0..n1 {
             let row = &raw[(r0 + i) * w + c0..(r0 + i) * w + c0 + n1];
             let (wy0, yi) = (wy[i], i as f32);
             let (wy1, wy2) = (wy0 * yi, wy0 * yi * yi);
             for (j, &p) in row.iter().enumerate() {
+                all_finite &= p.is_finite();
                 let d = if p.is_finite() { p - bg } else { 0.0 };
                 cds[j] += d;
                 c0s[j] += wy0 * d;
@@ -262,6 +265,23 @@ pub(super) fn measure(
         let (stx, sty) = (gain * mx, gain * my);
         let converged = stx * stx + sty * sty < 4e-6;
         if converged || iter + 1 == MAX_ITER {
+            // Missing core flux biases the centroid. Check around the fitted
+            // position, since the starting peak can be a full pixel away.
+            // For a matched Gaussian the weighted signal at 2.75σ is
+            // exp(-2.75²) ≈ 0.00052 of peak, so tolerate gaps farther out.
+            if !all_finite {
+                for i in r0..r0 + n1 {
+                    for j in c0..c0 + n1 {
+                        if !raw[i * w + j].is_finite() {
+                            let dx = j as f64 - (x + stx);
+                            let dy = i as f64 - (y + sty);
+                            if dx * dx + dy * dy <= 2.75 * 2.75 * win.sigma2 {
+                                return None;
+                            }
+                        }
+                    }
+                }
+            }
             // Sums of the (separable) weights and of the noise terms.
             let sums = |v: &[f32; WIN_MAX], o: f64| {
                 let (mut s1, mut s2, mut s2d) = (0.0_f64, 0.0_f64, 0.0_f64);

@@ -1266,7 +1266,8 @@ class CentroidExtractor:
         Args:
             image: 2D numpy array (height x width) of pixel values.
                 Supported dtypes: float64, float32, uint16, int16, uint8.
-                Non-finite values are treated as background.
+                Stars with non-finite pixels in the measurement core or
+                center-of-mass region are discarded.
             sigma_threshold: Detection threshold in sigma of the detection
                 image's noise — a star is detected when its matched-filter
                 signal-to-noise ratio exceeds this. Default 5.0.
@@ -1351,7 +1352,8 @@ def extract_centroids(
     Args:
         image: 2D numpy array (height x width) of pixel values.
             Supported dtypes: float64, float32, uint16, int16, uint8.
-            Non-finite values are treated as background.
+            Stars with non-finite pixels in the measurement core or
+            center-of-mass region are discarded.
         sigma_threshold: Detection threshold in sigma of the detection
             image's noise — a star is detected when its matched-filter
             signal-to-noise ratio exceeds this. Default 5.0.

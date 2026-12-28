@@ -586,11 +586,12 @@ impl Ctx<'_> {
                 let dy = r as f64 - rr;
                 for c in run.c0 as usize * b..(run.c1 as usize + 1) * b {
                     let p = self.raw[r * w + c];
-                    let d = if p.is_finite() {
-                        (p - bg).max(0.0) as f64
-                    } else {
-                        0.0
-                    };
+                    // Missing flux would bias the center of mass. Check
+                    // before clamping, since max(0) masks NaNs.
+                    if !p.is_finite() {
+                        return None;
+                    }
+                    let d = (p - bg).max(0.0) as f64;
                     let dx = c as f64 - rc;
                     s0 += d;
                     sx += d * dx;

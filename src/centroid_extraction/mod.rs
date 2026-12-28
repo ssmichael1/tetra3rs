@@ -243,7 +243,8 @@ pub fn extract_centroids_from_image(
 /// # Arguments
 ///
 /// * `pixels` - Row-major grayscale pixel values (length `width * height`).
-///   Non-finite values are treated as background.
+///   Stars with non-finite pixels in the measurement core or
+///   center-of-mass region are discarded.
 /// * `width`, `height` - Image size in pixels
 /// * `config` - Extraction configuration
 pub fn extract_centroids_from_raw(
