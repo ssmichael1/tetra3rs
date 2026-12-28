@@ -175,7 +175,29 @@ impl SolverDatabase {
         centroids: &[Centroid],
         config: &SolveConfig,
     ) -> SolveResult {
+        self.solve_from_centroids_adaptive(centroids, config, usize::MAX)
+    }
+
+    /// Try a lost-in-space solve with the brightest `initial_limit` usable
+    /// centroids first, then retry with the full set on `NoMatch` or `TooFew`.
+    /// Use at least five. A limit covering all usable centroids behaves like
+    /// [`Self::solve_from_centroids`]. Tracking, if requested, runs once on
+    /// the full set before either search.
+    ///
+    /// The limit also applies to verification and refinement. A successful
+    /// first attempt can therefore report fewer matches, indexed in the
+    /// original input. The attempts share time and pattern budgets and the
+    /// candidate-index penalty. A retry can cost more than a full solve.
+    pub fn solve_from_centroids_adaptive(
+        &self,
+        centroids: &[Centroid],
+        config: &SolveConfig,
+        initial_limit: usize,
+    ) -> SolveResult {
         let t0 = Instant::now();
+        if initial_limit <= PATTERN_SIZE {
+            return failure(SolveStatus::InvalidConfig, t0);
+        }
 
         // A config that cannot produce a meaningful solve — the
         // `SolveConfig::default()` placeholder camera model (zero image size),
@@ -235,17 +257,17 @@ impl SolverDatabase {
         // Sort centroids by brightness. FOV-independent, so computed once for
         // the whole search.
         let sorted_indices = sort_indices_by_brightness(working_centroids);
-        // Trim the verification set to the database's per-FOV star budget.
-        let match_centroid_count = working_centroids
-            .len()
-            .min(self.props.verification_stars_per_fov as usize);
+        // A prefix of the same order keeps indices in the preprocessed frame
+        // and lets both attempts reuse the per-centroid uncertainties.
+        let initial = &sorted_indices[..initial_limit.min(sorted_indices.len())];
+        let budget = self.props.verification_stars_per_fov as usize;
 
         let mut ctx = LisContext {
             config,
             centroids: working_centroids,
-            sorted_indices: &sorted_indices,
+            sorted_indices: initial,
             star_vectors: star_vecs,
-            match_centroid_count,
+            match_centroid_count: initial.len().min(budget),
             sigma_px: centroid_sigma_px(working_centroids, &sorted_indices),
             t0,
             candidates_tested: 0,
@@ -253,15 +275,21 @@ impl SolverDatabase {
             match_scratch: matching::MatchScratch::<f32>::default(),
             reverify_buf: Vec::new(),
         };
-        let mut search = PatternSearch::new(
-            self,
-            working_centroids,
-            &sorted_indices,
-            config,
-            star_vecs,
-            t0,
-        );
-        let mut solution = search.run(&mut |h| self.accept_lis_candidate(h, &mut ctx))?;
+        let mut search = PatternSearch::new(self, working_centroids, config, star_vecs, t0);
+        let first = search.run(initial, &mut |h| self.accept_lis_candidate(h, &mut ctx));
+        let mut solution = match first {
+            Err(fail)
+                if initial.len() < sorted_indices.len()
+                    && matches!(fail.status, SolveStatus::NoMatch | SolveStatus::TooFew) =>
+            {
+                ctx.sorted_indices = &sorted_indices;
+                ctx.match_centroid_count = sorted_indices.len().min(budget);
+                search.run(&sorted_indices, &mut |h| {
+                    self.accept_lis_candidate(h, &mut ctx)
+                })?
+            }
+            other => other?,
+        };
         remap_matched_indices(&mut solution, orig_indices);
         Ok(solution)
     }

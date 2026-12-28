@@ -141,7 +141,7 @@ impl PySolverDatabase {
     ///   ``max_patterns_checked``,
     ///   ``observer_velocity_km_s``.
     /// * **Lost-in-space only:** ``fov_max_error``, ``match_max_error``,
-    ///   ``pattern_checking_stars``.
+    ///   ``pattern_checking_stars``, ``initial_centroid_limit``.
     /// * **Tracking only** (ignored unless ``attitude_hint`` is set):
     ///   ``attitude_hint``, ``hint_uncertainty_*``, ``strict_hint``.
     ///
@@ -218,6 +218,11 @@ impl PySolverDatabase {
     ///         At most one of the two may be provided; default 1° if neither is set.
     ///         Used to size the catalog cone search and the initial pixel match radius.
     ///         Ignored unless ``attitude_hint`` is set.
+    ///     initial_centroid_limit: Optional brightest usable centroid count (at
+    ///         least 5) for a first lost-in-space attempt, including verification
+    ///         and refinement. On no match or too few stars, retry with all
+    ///         centroids within the same budgets. Indices refer to the original
+    ///         input. Tracking always uses the full set. Default None.
     ///     strict_hint: If True, do not fall back to lost-in-space if the hinted
     ///         solve fails. Default False. Ignored unless ``attitude_hint`` is set.
     ///
@@ -247,6 +252,8 @@ impl PySolverDatabase {
         hint_uncertainty_deg = None,
         hint_uncertainty_rad = None,
         strict_hint = false,
+        *,
+        initial_centroid_limit = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn solve_from_centroids<'py>(
@@ -272,6 +279,7 @@ impl PySolverDatabase {
         hint_uncertainty_deg: Option<f64>,
         hint_uncertainty_rad: Option<f64>,
         strict_hint: bool,
+        initial_centroid_limit: Option<usize>,
     ) -> PyResult<Py<pyo3::PyAny>> {
         // Accept either a list of Centroid objects or an Nx2/Nx3 numpy array.
         let centroid_vec: Vec<Centroid> = parse_centroids_single(centroids)?;
@@ -353,7 +361,12 @@ impl PySolverDatabase {
 
         // The solve can run up to its timeout (default 5 s) on pure-Rust data;
         // release the GIL so other Python threads keep running.
-        let result = py.detach(|| self.inner.solve_from_centroids(&centroid_vec, &config));
+        let result = py.detach(|| match initial_centroid_limit {
+            Some(limit) => self
+                .inner
+                .solve_from_centroids_adaptive(&centroid_vec, &config, limit),
+            None => self.inner.solve_from_centroids(&centroid_vec, &config),
+        });
 
         match result {
             Ok(solution) => Ok(PySolveResult::from_solution(solution)

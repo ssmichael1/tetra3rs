@@ -155,6 +155,8 @@ A saturated star has a flat top: there is no peak for the window to settle on. T
 
 This happens automatically from the measured width. Setting `saturation_level` (the raw pixel value at which the sensor clips) additionally sends *mildly* saturated stars down the same path — ones whose clipped core is still narrow enough to look like a star.
 
+With `reject_hot_pixels=True`, a saturated pixel must also have enough signal in its neighbours to look like a stellar core. An isolated spike goes through the usual hot-pixel repair so it cannot trigger a center-of-mass measurement on its own.
+
 ## Filters
 
 | Filter | Removes | How |

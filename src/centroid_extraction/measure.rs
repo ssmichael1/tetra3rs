@@ -173,6 +173,11 @@ impl HotPixelTest {
         let noise = 3.0 * (1.0 + ratio * ratio / 4.0).sqrt();
         Self { ratio, noise }
     }
+
+    /// True when the background-subtracted peak is too sharp for a star.
+    pub(super) fn is_hot(self, peak: f32, around: f32, sigma: f32) -> bool {
+        peak > self.ratio * around.max(0.0) + self.noise * sigma
+    }
 }
 
 /// Iterative Gaussian-windowed centroid of `raw − bg` (a `w × h` row-major
@@ -258,7 +263,7 @@ pub(super) fn measure(
                 let d = p - bg;
                 if d.is_finite() && d > allowance {
                     let around = neighbour_mean(raw, (w, h), c0 + j, r0 + i) - bg;
-                    if d > test.ratio * around.max(0.0) + allowance {
+                    if test.is_hot(d, around, sigma) {
                         let delta = around - d;
                         cds[j] += delta;
                         c0s[j] += wy0 * delta;
@@ -368,7 +373,7 @@ pub(super) fn measure(
 
 /// Mean of the finite pixels edge-adjacent to `(x, y)`; NaN (never above
 /// any threshold) when there is none.
-fn neighbour_mean(raw: &[f32], (w, h): (usize, usize), x: usize, y: usize) -> f32 {
+pub(super) fn neighbour_mean(raw: &[f32], (w, h): (usize, usize), x: usize, y: usize) -> f32 {
     let (mut sum, mut n) = (0.0_f32, 0u32);
     let mut add = |p: f32| {
         if p.is_finite() {

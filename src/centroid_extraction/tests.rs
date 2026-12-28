@@ -1072,3 +1072,32 @@ fn measure_rejects_windows_off_the_frame_and_empty_flux() {
     assert!(measure(&img, (40, 40), 10.0, (20.0, 20.0), &win, 2.0, None).is_none());
     assert!(measure(&img, (40, 40), 50.0, (20.0, 20.0), &win, 2.0, None).is_none());
 }
+
+#[test]
+fn saturated_hot_pixels_do_not_bypass_rejection() {
+    let mut rng = StdRng::seed_from_u64(237);
+    let mut f = Frame::new(192, 192, 1.5);
+    f.star(65.2, 65.1, f.flux(60.0));
+    // A true star with just its central pixel clipped has bright wings.
+    let flux = 1.05 * (65535.0 - BG as f64) / pixel_frac(0, 0.0, 1.5).powi(2);
+    f.star(145.0, 145.0, flux);
+    let mut pixels = f.render(&mut rng);
+    pixels.iter_mut().for_each(|p| *p = p.min(65535.0));
+    pixels[65 * f.w + 66] = 65535.0; // beside the first star
+    pixels[130 * f.w + 43] = 65535.0; // isolated
+    for bin in [1, 2] {
+        let mut cfg = CentroidExtractionConfig {
+            saturation_level: Some(60000.0),
+            detection_binning: Some(bin),
+            ..Default::default()
+        };
+        let dets = positions(&run(&pixels, f.w, f.h, &cfg));
+        let (errs, stray) = match_truth(&f.truth, &dets, 1.0);
+        assert_eq!(stray, 0, "bin {bin}: {dets:?}");
+        assert!(errs.iter().all(|&e| e < 0.15), "bin {bin}: {errs:?}");
+
+        cfg.reject_hot_pixels = false;
+        let dets = positions(&run(&pixels, f.w, f.h, &cfg));
+        assert!(dets.iter().any(|&(x, y)| (x - 43.0).hypot(y - 130.0) < 0.1));
+    }
+}
