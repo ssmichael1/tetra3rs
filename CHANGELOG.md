@@ -4,6 +4,10 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 ## Unreleased
 
+### Added
+
+- Blind solving can try the brightest centroids first and retry with all detections within the same time and pattern budgets. ([#95](https://github.com/ssmichael1/tetra3rs/pull/95))
+
 ### Fixed
 
 - Multi-image calibration now returns an error when no distortion fit completes or successful solves split evenly on parity. With a strict majority, calibration still excludes images of the opposite parity. ([#88](https://github.com/ssmichael1/tetra3rs/pull/88))
