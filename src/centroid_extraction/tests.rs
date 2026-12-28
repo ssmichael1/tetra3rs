@@ -154,6 +154,46 @@ fn rms_axis(errs: &[f64]) -> f64 {
 // ─── Accuracy ───────────────────────────────────────────────────────────────
 
 #[test]
+fn missing_core_pixel_rejects_only_the_affected_star() {
+    let mut f = Frame::new(192, 128, 1.5);
+    f.star(40.0, 64.0, 30_000.0);
+    f.star(150.0, 64.0, 30_000.0);
+    let raw = f.render(&mut StdRng::seed_from_u64(240));
+    for bin in [1, 2] {
+        for saturation_level in [None, Some(1000.0)] {
+            let cfg = CentroidExtractionConfig {
+                detection_binning: Some(bin),
+                saturation_level,
+                ..Default::default()
+            };
+            let mut pixels = raw.clone();
+            if let Some(limit) = saturation_level {
+                pixels.iter_mut().for_each(|p| *p = p.min(limit));
+            }
+            let extract = |px: &[f32]| positions(&run(px, f.w, f.h, &cfg));
+            let recovered = |px: &[f32]| match_truth(&f.truth, &extract(px), 1.0).0;
+            assert!(recovered(&pixels).iter().all(|&d| d < 0.1));
+            for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                pixels[64 * f.w + 41] = invalid;
+                let errors = recovered(&pixels);
+                assert!(errors[0] > 10.0 && errors[1] < 0.1, "{errors:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_pixel_in_the_wing_preserves_position() {
+    let mut f = Frame::new(64, 64, 1.5);
+    f.star(32.0, 32.0, 30_000.0);
+    let win = Window::new(1.5);
+    // sqrt(4² + 2²) is just outside the 2.75σ core (4.125 px).
+    f.signal[34 * f.w + 36] = f32::NAN;
+    let m = measure(&f.signal, (64, 64), 0., (32., 32.), &win, 1., None).unwrap();
+    assert!((m.x - 32.).hypot(m.y - 32.) < 0.001);
+}
+
+#[test]
 fn position_error_tracks_the_noise_limit() {
     // Read-noise Cramér–Rao bound per axis: √2·σ_psf / SNR.
     for (snr, binning) in [

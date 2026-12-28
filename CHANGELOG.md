@@ -11,6 +11,7 @@ Only recent releases are listed. Older entries are in this file's git history (`
 - Multi-image calibration now returns an error when no distortion fit completes or successful solves split evenly on parity. With a strict majority, calibration still excludes images of the opposite parity. ([#88](https://github.com/ssmichael1/tetra3rs/pull/88))
 - Multi-image calibration skips failed distortion inversions while preserving the original centroid indices. ([#89](https://github.com/ssmichael1/tetra3rs/pull/89))
 - Corrected the interpretation of the verification score (`Solution.prob` in Rust, `SolveResult.probability` in Python). Lower scores indicate stronger evidence. The score and `match_threshold` provide no guaranteed false-positive rate. Scoring and defaults are unchanged. ([#88](https://github.com/ssmichael1/tetra3rs/pull/88))
+- Centroid extraction rejects stars with non-finite pixels in the measurement core or center-of-mass region. ([#94](https://github.com/ssmichael1/tetra3rs/pull/94))
 - Centroid extraction samples across the frame so a diagonal artifact cannot dominate the global noise estimate on 4096 × 4096 images. ([#91](https://github.com/ssmichael1/tetra3rs/pull/91))
 - Saturated hot pixels now undergo the same rejection and repair as other isolated spikes, including spikes next to a star. ([#92](https://github.com/ssmichael1/tetra3rs/pull/92))
 

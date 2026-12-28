@@ -32,7 +32,7 @@ The frame is convolved with a small separable Gaussian whose width matches the P
 
 Optionally the frame is first **binned 2×2**. Binning is itself a (box) smoothing, so the Gaussian that follows is narrowed to compensate and the two together still match the PSF. See [Detection binning](#detection-binning) for the trade-off.
 
-Non-finite pixels (NaN, ±∞) are treated as background.
+Non-finite pixels (NaN, ±∞) can bias the measured position by removing flux from one side of a star. The extractor rejects a windowed measurement if a non-finite pixel lies within 2.75 window widths (Gaussian σ) of the fitted center. Farther out in the window, missing pixels count as background. For saturated or broad objects measured by center of mass, any non-finite pixel in the measured region invalidates the detection.
 
 ## 2. Background and Noise
 
