@@ -15,6 +15,7 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 - **Breaking:** Rust’s `CentroidExtractionConfig` has two new public fields, so exhaustive struct literals must be updated. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
 - The README and guides now include runnable TESS examples in Rust and Python, and the Jupyter tutorials use percent-format Python files. ([#98](https://github.com/ssmichael1/tetra3rs/pull/98))
+- The README and documentation explain the TESS observation, the catalog matches in the example figure, and the resulting sky coordinates. ([#100](https://github.com/ssmichael1/tetra3rs/pull/100))
 - Centroid extraction reuses Python conversion buffers, batches regions, skips repeated hot-pixel checks and partially sorts capped results. ([#96](https://github.com/ssmichael1/tetra3rs/pull/96))
 
 ### Fixed
