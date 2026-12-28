@@ -19,6 +19,7 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 ### Fixed
 
+- The Python source distribution includes the Rust examples and tests declared in Cargo.toml so that Cargo can build the extension from the archive. ([#99](https://github.com/ssmichael1/tetra3rs/pull/99))
 - Blind solves retain the calibrated pixel scale when the four-star estimate agrees, reducing pointing errors near the field edges. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
 - The centroid benchmark counts each detection once, reports resolved pairs separately, and shows median and p95 extraction times. ([#93](https://github.com/ssmichael1/tetra3rs/pull/93))
 - WCS refinement now fits the final star matches before reporting attitude, residuals, and covariance. ([#90](https://github.com/ssmichael1/tetra3rs/pull/90))
