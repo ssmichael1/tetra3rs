@@ -55,7 +55,7 @@ fit.camera_model.save_to_file("camera.bin")
 The solver skips failed frames. With several successes, it alternates
 per-frame attitude refinement with a shared, sigma-clipped distortion fit.
 
-!!! warning "Unreleased failure handling"
+!!! warning "Calibration errors in 0.16"
     Successful solves must agree on a strict majority parity. The fit excludes
     the minority. A tie or a run with no completed distortion fit raises
     `ValueError`. Check image orientation and detector coverage before retrying.

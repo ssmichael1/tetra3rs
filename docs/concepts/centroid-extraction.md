@@ -123,7 +123,7 @@ To draw a star's outline, use `shape`. To weight a fit or judge a residual, use 
 
 ### Optional photon noise and PSF fitting
 
-**Unreleased.** The `gain_e_per_adu` and `fit_psf` options require a source build containing these changes.
+**New in 0.16.** Both options are off by default.
 
 Set `gain_e_per_adu` to the number of electrons per input count, or 1 for
 images in electrons. Scale the gain if you rescale the image. For source

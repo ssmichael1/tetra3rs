@@ -3,5 +3,7 @@ include Cargo.lock
 include LICENSE
 include README.md
 recursive-include src *.rs
+recursive-include examples *.rs
+recursive-include tests *.rs
 recursive-include python *.rs *.toml
 graft python/tetra3rs

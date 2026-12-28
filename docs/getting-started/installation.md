@@ -54,7 +54,7 @@ cargo add tetra3 --features image
 The solver, tracking, calibration and database (de)serialization build without the standard library, for bare-metal star trackers. Disable the default features and take float math from `libm` (an allocator is still required):
 
 ```toml
-tetra3 = { version = "0.15", default-features = false, features = ["libm"] }
+tetra3 = { version = "0.16", default-features = false, features = ["libm"] }
 ```
 
 Without `std` there is no file I/O: load databases and camera models with `from_bytes` / `to_bytes`, and build a database from in-memory catalog bytes with `SolverDatabase::generate_from_gaia_bytes`. There is also no clock, so `solve_timeout_ms` is ignored and `solve_time_ms` reads 0 — bound the search with `max_patterns_checked` instead. Centroid extraction is not available.

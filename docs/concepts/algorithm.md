@@ -60,7 +60,7 @@ The search can be bounded by:
 
 ### Adaptive search for crowded fields
 
-**Unreleased.** Set `initial_centroid_limit=500` in Python or call
+**New in 0.16.** Set `initial_centroid_limit=500` in Python or call
 `db.solve_from_centroids_adaptive(&centroids, &config, 500)` in Rust to try
 the brightest 500 usable detections first. The limit must be at least five.
 Ties preserve input order. Without brightness information the first usable
