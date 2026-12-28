@@ -1,11 +1,12 @@
 # Performance and validation
 
-These measurements use the development checkout based on `e3a4092`
-(0.15.0 manifests with unreleased changes) on macOS 27.2.1, Apple Silicon
-arm64. They describe these fixtures and settings. Measure your own fields
-and hardware before choosing a time budget.
+These results describe specific fixtures and settings on Apple Silicon.
+Measure your own fields and hardware before choosing a time budget.
 
 ## Solve time
+
+The following timings come from a development build based on `e3a4092`
+on macOS 27.2.1, before the 0.16.0 release.
 
 The [first solve](getting-started/quickstart.md) extracts 9,936 centroids
 from a 2048 × 2048 TESS image. The saved database occupies 20,396,415 bytes
@@ -45,13 +46,13 @@ for hint in (None, result.quaternion):
 
 ## Agreement with FITS headers
 
-The Rust integration tests exercise two different projections.
+The 0.16.0 Rust integration tests exercise two different projections.
 
 - **SkyView** — All ten 10° survey fields passed the pointing checks against
   their reference headers. Boresight differences ranged from 1.2 to 9.6 arcseconds.
 - **TESS** — All ten sectors from camera 1, CCD 1 solved after four passes
   of shared polynomial calibration. Center positions differed from the FITS
-  WCS by 0.11–1.34 arcseconds. Match RMSE ranged from 0.91 to 7.32 arcseconds.
+  WCS by 0.62–1.33 arcseconds. Match RMSE ranged from 0.82 to 1.63 arcseconds.
 
 The TESS test measures the detector center on the frames used for fitting.
 It uses different database and calibration settings from the single-pass

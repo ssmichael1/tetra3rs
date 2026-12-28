@@ -32,8 +32,7 @@ catalog matches and a mapping between pixels and sky coordinates.
 !!! warning "Alpha releases"
     The API may change between releases. Check the
     [changelog](https://github.com/ssmichael1/tetra3rs/blob/main/CHANGELOG.md)
-    for breaking changes. Features marked **Unreleased** require a source build
-    containing the change.
+    for breaking changes and upgrade instructions.
 
 ## Credits
 

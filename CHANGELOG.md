@@ -2,7 +2,9 @@
 
 Only recent releases are listed. Older entries are in this file's git history (`git show vX.Y.Z:CHANGELOG.md`). Full detail for each change lives in the linked PR.
 
-## Unreleased
+## 0.16.0 - 2026-12-28
+
+**Upgrading from 0.15:** If you construct `CentroidExtractionConfig` in Rust, add `gain_e_per_adu: None` and `fit_psf: false` to exhaustive struct literals or use `..Default::default()`. Both options are off by default. Existing Python calls need no changes. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
 
 ### Added
 
@@ -11,12 +13,13 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 ### Changed
 
-- **Breaking:** Rust callers using exhaustive `CentroidExtractionConfig` literals must add `gain_e_per_adu: None` and `fit_psf: false` or use `..Default::default()`. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
+- **Breaking:** Rust’s `CentroidExtractionConfig` has two new public fields, so exhaustive struct literals must be updated. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
 - The README and guides now include runnable TESS examples in Rust and Python, and the Jupyter tutorials use percent-format Python files. ([#98](https://github.com/ssmichael1/tetra3rs/pull/98))
 - Centroid extraction reuses Python conversion buffers, batches regions, skips repeated hot-pixel checks and partially sorts capped results. ([#96](https://github.com/ssmichael1/tetra3rs/pull/96))
 
 ### Fixed
 
+- The Python source distribution includes the Rust examples and tests declared in Cargo.toml so that Cargo can build the extension from the archive. ([#99](https://github.com/ssmichael1/tetra3rs/pull/99))
 - Blind solves retain the calibrated pixel scale when the four-star estimate agrees, reducing pointing errors near the field edges. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
 - The centroid benchmark counts each detection once, reports resolved pairs separately, and shows median and p95 extraction times. ([#93](https://github.com/ssmichael1/tetra3rs/pull/93))
 - WCS refinement now fits the final star matches before reporting attitude, residuals, and covariance. ([#90](https://github.com/ssmichael1/tetra3rs/pull/90))
