@@ -13,12 +13,13 @@
 # %% [markdown]
 # # Basic plate solving
 #
-# **Where was TESS pointing?** Start with the pixels from sector 1, camera 1,
-# CCD 1. Recover the attitude without reading the pointing from the FITS
-# header, then use that header to check the result. Finally, fit distortion
-# and measure how the agreement changes.
+# This example estimates the camera orientation from an exposure acquired by
+# NASA’s Transiting Exoplanet Survey Satellite (TESS) in Sector 1, Camera 1,
+# CCD 1. The solver uses the measured star positions without a pointing
+# estimate. The sky coordinates in the FITS header provide a reference for
+# evaluating the solution before and after distortion calibration.
 #
-# Download sector 01 using the tutorial setup. Run the cells in order from
+# Download the Sector 1 exposure using the tutorial setup. Run the cells in order from
 # the repository root or the tutorials directory.
 
 # %%

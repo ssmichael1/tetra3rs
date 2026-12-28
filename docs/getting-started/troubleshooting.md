@@ -16,10 +16,10 @@ In Python, test `if not result` before reading the attitude. A
 
 ## Isolate the problem
 
-Run the [TESS example](quickstart.md) unchanged. If it works, inspect your
-own extracted positions over the original frame. Look for a half-pixel offset,
-a flipped axis, a saturated region or detections concentrated in one corner.
-In Python, `image_shape` takes height first.
+The [single-exposure example](quickstart.md) provides a reference test.
+If it succeeds, overlay the measured positions on the original image
+to check for half-pixel offsets, reversed axes, saturation, or uneven
+spatial coverage. Python expects `image_shape` in (height, width) order.
 
 Avoid increasing `match_threshold` as a first step. A larger value admits
 weaker candidates and can raise the false match rate. See

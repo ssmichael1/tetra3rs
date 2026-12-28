@@ -6,18 +6,21 @@ The on-disk format is a compact little-endian binary (header `GDR3`, 36 bytes pe
 
 ## Pre-built download
 
-The easiest path. A pre-built catalog with G < 10 (~17 MB, ~482k stars) is hosted on Google Cloud Storage:
+The precompiled catalog contains approximately 482,000 stars with G < 10 and occupies about 17 MB.
 
 ```sh
 mkdir -p data
 curl -o data/gaia_merged.bin "https://storage.googleapis.com/tetra3rs-testvecs/gaia_merged.bin"
 ```
 
-Python users get the same file bundled in [`gaia-catalog`](https://pypi.org/project/gaia-catalog/), which is installed automatically with `tetra3rs` — no curl needed.
+Python installations of `tetra3rs` include the same file through the
+[`gaia-catalog`](https://pypi.org/project/gaia-catalog/) dependency.
 
-## Generate your own
+## Catalog generation
 
-If you need a different magnitude limit (e.g. fainter stars for narrow-FOV cameras) or want to regenerate at a more recent reference epoch, two download scripts live in `scripts/`:
+The two download scripts in `scripts/` support alternative magnitude limits
+and reference epochs. Narrow fields may require a fainter magnitude limit
+to include enough stars for identification.
 
 | Script | Backend | Practical mag limit | Setup |
 |---|---|---|---|
@@ -56,7 +59,7 @@ git clone https://github.com/flatironinstitute/flathub.git
 pip install ./flathub/py
 ```
 
-You'll also need the Hipparcos 2 catalog for the bright-star merge:
+The bright-star merge also requires the Hipparcos 2 catalog.
 
 ```sh
 bash scripts/download_hip2.sh

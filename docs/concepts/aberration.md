@@ -1,6 +1,9 @@
 # Stellar Aberration
 
-Stellar aberration is the apparent displacement of star positions caused by the finite speed of light combined with the observer's velocity — analogous to how rain appears to fall at an angle when you're moving.
+Stellar aberration is the apparent displacement of a star due to the
+observer’s motion relative to the reference frame. To first order, the
+angular displacement in radians is the component of the observer’s velocity
+perpendicular to the line of sight divided by the speed of light.
 
 ## Effect Size
 

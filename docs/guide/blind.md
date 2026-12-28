@@ -1,8 +1,10 @@
 # Blind solving
 
-Use a blind solve for the first exposure or after losing track. You need
-an approximate horizontal field of view (FOV), the image dimensions and a
-[pattern database](../getting-started/catalog.md). The pointing can be unknown.
+Blind plate solving determines the camera attitude without an initial
+pointing estimate. It requires the image dimensions, an approximate
+horizontal field of view (FOV), and a [pattern database](../getting-started/catalog.md).
+Typical applications include the first exposure of a sequence and
+reacquisition after a tracking failure.
 
 ## Prepare the input
 
@@ -18,7 +20,7 @@ an approximate horizontal field of view (FOV), the image dimensions and a
 ## Choose a search range
 
 For a 12° field known within half a degree, use the following settings with
-the database and extracted stars from [Your first plate solve](../getting-started/quickstart.md).
+the database and extracted stars from [Single-exposure plate solving](../getting-started/quickstart.md).
 
 === "Python"
 
@@ -41,9 +43,8 @@ the database and extracted stars from [Your first plate solve](../getting-starte
     let result = db.solve_from_centroids(&stars.centroids, &config);
     ```
 
-A narrow range saves work but can exclude the true scale. If you have
-calibrated intrinsics, pass the [camera model](../concepts/camera-model.md)
-to supply the scale. Use `max_patterns_checked` to bound work and
+A narrower search range reduces computation but may exclude the true scale.
+A calibrated [camera model](../concepts/camera-model.md) can supply the scale. Use `max_patterns_checked` to bound work and
 `solve_timeout_ms` to bound elapsed time where a clock is available.
 
 ## Check the result

@@ -103,7 +103,7 @@ nav:
   - Home: index.md
   - Getting Started:
       - Installation: getting-started/installation.md
-      - Your First Plate Solve: getting-started/quickstart.md
+      - Single-Exposure Plate Solving: getting-started/quickstart.md
       - Star Catalogs and Databases: getting-started/catalog.md
       - Troubleshooting: getting-started/troubleshooting.md
   - User Guide:
