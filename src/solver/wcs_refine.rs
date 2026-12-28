@@ -495,6 +495,62 @@ fn ls_fit_once(
     solve_3x3(&ata, &atb)
 }
 
+/// Fit the attitude at fixed scale for exactly the supplied correspondences.
+fn fit_matches(
+    matches: &[(usize, usize)],
+    star_vectors: StarVectors<'_>,
+    centroids_px: &[(f64, f64)],
+    mut theta: f64,
+    mut crval_ra: f64,
+    mut crval_dec: f64,
+    ps: f64,
+) -> (f64, f64, f64) {
+    const CONVERGENCE_RAD: f64 = 1e-12;
+    for inner_iter in 0..10 {
+        if matches.len() < 3 {
+            break;
+        }
+        #[cfg(feature = "profile")]
+        profiling::count(buckets::WCS_INNER, 1);
+
+        let Some(sol) = ls_fit_once(
+            matches,
+            star_vectors,
+            centroids_px,
+            theta,
+            crval_ra,
+            crval_dec,
+            ps,
+        ) else {
+            debug!("WCS refine: LS fit failed (too few valid or singular), aborting");
+            break;
+        };
+
+        let [d_theta, dxi_0, deta_0] = sol;
+
+        // Update theta and CRVAL
+        theta += d_theta;
+        let (new_ra, new_dec) = inverse_tan_project(dxi_0, deta_0, crval_ra, crval_dec);
+        crval_ra = new_ra;
+        crval_dec = new_dec;
+
+        debug!(
+            "  inner {}: δθ={:.3e}°, offset=({:.3e}, {:.3e}) rad",
+            inner_iter,
+            d_theta.to_degrees(),
+            dxi_0,
+            deta_0,
+        );
+
+        // Check convergence
+        if d_theta.abs() < 1e-10 && dxi_0.abs() + deta_0.abs() < CONVERGENCE_RAD {
+            break;
+        }
+    }
+
+    (theta, crval_ra, crval_dec)
+}
+
 /// Constrained iterative WCS TAN-projection refinement.
 ///
 /// Starting from an initial rotation matrix (from the SVD pattern match) and an initial
@@ -534,9 +590,6 @@ pub fn wcs_refine(
     max_match_centroids: usize,
     max_iterations: u32,
 ) -> WcsRefineResult {
-    // ── Constants ────────────────────────────────────────────────────────
-    const CONVERGENCE_RAD: f64 = 1e-12; // tangent-plane offset convergence
-
     let ps = pixel_scale;
     let inv_ps = 1.0 / ps; // focal_length_px
 
@@ -620,51 +673,21 @@ pub fn wcs_refine(
     let mut match_scratch = MatchScratch::default();
 
     // ── Outer refinement loop ───────────────────────────────────────────
+    let mut needs_refit = false;
     for outer_iter in 0..max_iterations {
         #[cfg(feature = "profile")]
         profiling::count(buckets::WCS_OUTER, 1);
         // ── Phase A: LS fit (δθ, dξ₀, dη₀) ──────────────────────────
-        for inner_iter in 0..10 {
-            if current_matches.len() < 3 {
-                break;
-            }
-            #[cfg(feature = "profile")]
-            profiling::count(buckets::WCS_INNER, 1);
-
-            let Some(sol) = ls_fit_once(
-                &current_matches,
-                star_vectors,
-                centroids_px,
-                theta,
-                crval_ra,
-                crval_dec,
-                ps,
-            ) else {
-                debug!("WCS refine: LS fit failed (too few valid or singular), aborting");
-                break;
-            };
-
-            let [d_theta, dxi_0, deta_0] = sol;
-
-            // Update theta and CRVAL
-            theta += d_theta;
-            let (new_ra, new_dec) = inverse_tan_project(dxi_0, deta_0, crval_ra, crval_dec);
-            crval_ra = new_ra;
-            crval_dec = new_dec;
-
-            debug!(
-                "  inner {}: δθ={:.3e}°, offset=({:.3e}, {:.3e}) rad",
-                inner_iter,
-                d_theta.to_degrees(),
-                dxi_0,
-                deta_0,
-            );
-
-            // Check convergence
-            if d_theta.abs() < 1e-10 && dxi_0.abs() + deta_0.abs() < CONVERGENCE_RAD {
-                break;
-            }
-        }
+        (theta, crval_ra, crval_dec) = fit_matches(
+            &current_matches,
+            star_vectors,
+            centroids_px,
+            theta,
+            crval_ra,
+            crval_dec,
+            ps,
+        );
+        needs_refit = false;
 
         // ── Phase B: Compute residuals ──────────────────────────────────
         let residuals = compute_residuals(
@@ -698,15 +721,11 @@ pub fn wcs_refine(
                     median + CLIP_NSIGMA * sigma_est,
                 );
                 current_matches = keep;
+                needs_refit = true;
             }
         }
 
         // ── Phase D: Re-associate (search for new inliers) ─────────────
-        // Run every iteration (including the first): Phase A has already
-        // converged the LS this pass, so the re-association is meaningful, and
-        // detecting a stable match set here lets us break without burning an
-        // extra confirming iteration. `n_rejected` keeps the existing
-        // clip-driven behavior.
         {
             // Pixel radius for matching
             let radius_px = match_radius_rad as f64 / ps;
@@ -836,17 +855,29 @@ pub fn wcs_refine(
                         adaptive_radius_px,
                     );
                     current_matches = new_matches.to_vec();
+                    needs_refit = true;
                     continue;
                 }
             }
         }
 
-        // Converged: reaching here means re-association produced no change this
-        // iteration (a change would have `continue`d above), so the match set is
-        // stable. Break regardless of iteration index — Phase A already
-        // converged the LS fit on this set.
-        debug!("  outer {}: converged", outer_iter);
+        // Re-association did not change the post-clip set.
         break;
+    }
+
+    // Phase C may have removed stars without a subsequent re-association
+    // change. Phase D may also have replaced the set on the last iteration.
+    // Start final clipping with an attitude fitted to the retained stars.
+    if needs_refit {
+        (theta, crval_ra, crval_dec) = fit_matches(
+            &current_matches,
+            star_vectors,
+            centroids_px,
+            theta,
+            crval_ra,
+            crval_dec,
+            ps,
+        );
     }
 
     // ── Final MAD clip passes (clip-only, no re-association) ────────────
@@ -884,8 +915,7 @@ pub fn wcs_refine(
         );
         current_matches = keep;
 
-        // Re-fit theta + CRVAL on the cleaned set (one LS pass)
-        if let Some(sol) = ls_fit_once(
+        (theta, crval_ra, crval_dec) = fit_matches(
             &current_matches,
             star_vectors,
             centroids_px,
@@ -893,12 +923,7 @@ pub fn wcs_refine(
             crval_ra,
             crval_dec,
             ps,
-        ) {
-            theta += sol[0];
-            let (new_ra, new_dec) = inverse_tan_project(sol[1], sol[2], crval_ra, crval_dec);
-            crval_ra = new_ra;
-            crval_dec = new_dec;
-        }
+        );
     }
 
     // ── Compute final residual statistics ────────────────────────────────
@@ -1121,6 +1146,58 @@ pub fn wcs_to_rotation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refit_after_last_reassociation() {
+        // Four corner stars seed the fit. A fifth at the center, measured
+        // one pixel to the right, joins only in the last allowed pass.
+        let ps = 0.0001;
+        let mut pixels = [
+            (-100., -100.),
+            (100., -100.),
+            (100., 100.),
+            (-100., 100.),
+            (0., 0.),
+        ];
+        let stars = pixels
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, y))| {
+                let (ra, dec) = inverse_tan_project(x * ps, y * ps, 1., 0.);
+                crate::Star {
+                    id: i as i64,
+                    ra_rad: ra as f32,
+                    dec_rad: dec as f32,
+                    mag: 1.,
+                }
+            })
+            .collect();
+        let catalog = StarCatalog::new(8, stars);
+        let vectors: Vec<_> = catalog
+            .stars()
+            .iter()
+            .map(|s| {
+                let v = s.uvec();
+                [v[0], v[1], v[2]]
+            })
+            .collect();
+        pixels[4].0 += 1.;
+        let fit = wcs_refine(
+            &rotation_from_theta_crval(0., 1., 0.),
+            &[(0, 0), (1, 1), (2, 2), (3, 3)],
+            &pixels,
+            StarVectors::with_observer_velocity(&vectors, None),
+            &catalog,
+            ps,
+            false,
+            0.001,
+            5,
+            1,
+        );
+        assert_eq!(fit.matches.len(), 5);
+        // The optimum shifts the boresight west by one fifth of a pixel.
+        assert!(((fit.crval_rad[0] - 1.) / ps + 0.2).abs() < 0.001);
+    }
 
     #[test]
     fn test_tan_project_roundtrip() {
