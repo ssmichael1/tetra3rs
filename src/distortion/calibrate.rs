@@ -345,6 +345,20 @@ fn single_image_calibrate(
     })
 }
 
+/// Newton inversion can fail on finite observations. Keep original centroid
+/// indices for re-association, but seed the fit only with usable positions.
+fn refinement_matches(
+    centroids_px: &[(f64, f64)],
+    pairs: impl Iterator<Item = (usize, usize)>,
+) -> Vec<(usize, usize)> {
+    pairs
+        .filter(|&(ci, _)| {
+            let (x, y) = centroids_px[ci];
+            x.is_finite() && y.is_finite()
+        })
+        .collect()
+}
+
 /// Multi-image calibration: alternating per-image attitude refinement + global fit.
 ///
 /// Dispatches on `config.model` for the global-fit step (Phase 2).
@@ -493,19 +507,19 @@ fn multi_image_calibrate(
             let centroids_px: Vec<(f64, f64)> = cents
                 .iter()
                 .map(|c| {
+                    // NaN slots cannot match or expand the re-association cone.
+                    if !c.x.is_finite() || !c.y.is_finite() {
+                        return (f64::NAN, f64::NAN);
+                    }
                     let (ux, uy) = current_distortion.undistort(c.x as f64, c.y as f64);
                     (parity_sign * ux, uy)
                 })
                 .collect();
 
-            // Build initial matches from the solution's matched pairs
-            // (centroid indices are into the original centroid array).
-            // Non-finite centroids (e.g. a caller passing a different array
-            // than the one solved) would poison the 3×3 normal equations.
-            let initial_matches: Vec<(usize, usize)> =
-                matched_pairs(img.sol, cents.len(), &id_to_idx)
-                    .filter(|&(ci, _)| cents[ci].x.is_finite() && cents[ci].y.is_finite())
-                    .collect();
+            let initial_matches = refinement_matches(
+                &centroids_px,
+                matched_pairs(img.sol, cents.len(), &id_to_idx),
+            );
 
             if initial_matches.len() < 4 {
                 continue;
@@ -697,6 +711,19 @@ fn multi_image_calibrate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refinement_skips_failed_inversions_without_renumbering() {
+        // At x = 100 the radial Jacobian is singular (1 + 3 k1 x² = 0).
+        let model = super::super::RadialDistortion::new(-1.0 / 30000.0, 0.0, 0.0);
+        let pixels = [0.0, 100.0, 20.0, 30.0, 40.0].map(|x| model.undistort(x, 0.0));
+        assert!(pixels[1].0.is_nan());
+        let pairs = [(2, 12), (1, 11), (0, 10), (4, 14), (3, 13)];
+        assert_eq!(
+            refinement_matches(&pixels, pairs.into_iter()),
+            [(2, 12), (0, 10), (4, 14), (3, 13)]
+        );
+    }
 
     #[test]
     fn test_calibrate_config_defaults() {
