@@ -4,6 +4,10 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 ## Unreleased
 
+### Changed
+
+- Centroid extraction reuses Python conversion buffers, batches regions, skips repeated hot-pixel checks and partially sorts capped results. ([#96](https://github.com/ssmichael1/tetra3rs/pull/96))
+
 ### Fixed
 
 - Multi-image calibration now returns an error when no distortion fit completes or successful solves split evenly on parity. With a strict majority, calibration still excludes images of the opposite parity. ([#88](https://github.com/ssmichael1/tetra3rs/pull/88))
