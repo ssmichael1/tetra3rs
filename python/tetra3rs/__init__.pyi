@@ -1228,11 +1228,9 @@ class CentroidExtractor:
     """The :func:`extract_centroids` pipeline with its working buffers kept
     between calls.
 
-    :func:`extract_centroids` allocates its full-image buffers fresh on
-    every call, and the first touch of each page costs more than the
-    allocation. An extractor reuses them, resizing only when the frame size
-    changes, so a frame loop pays that once. Results are bit-identical to
-    :func:`extract_centroids`.
+    Reuse one extractor for frames of the same size and dtype. Changing
+    the pixel storage type replaces the input buffer. Results are
+    bit-identical to :func:`extract_centroids`.
 
     The buffers are freed with the object. Use one extractor per thread.
     Pickling keeps no buffers — an unpickled extractor starts empty.
@@ -1273,6 +1271,7 @@ class CentroidExtractor:
         Args:
             image: 2D numpy array (height x width) of pixel values.
                 Supported dtypes: float64, float32, uint16, int16, uint8.
+                Pass integer arrays directly to preserve counts and save memory.
                 Stars with non-finite pixels in the measurement core or
                 center-of-mass region are discarded.
             sigma_threshold: Detection threshold in sigma of the detection
@@ -1364,6 +1363,7 @@ def extract_centroids(
     Args:
         image: 2D numpy array (height x width) of pixel values.
             Supported dtypes: float64, float32, uint16, int16, uint8.
+            Pass integer arrays directly to preserve counts and save memory.
             Stars with non-finite pixels in the measurement core or
             center-of-mass region are discarded.
         sigma_threshold: Detection threshold in sigma of the detection

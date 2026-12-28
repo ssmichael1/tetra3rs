@@ -4,7 +4,6 @@ import math
 
 import numpy as np
 import pytest
-
 import tetra3rs
 
 
@@ -95,7 +94,7 @@ def test_fast_fit_retains_precision_and_noise_scale(sigma):
     samples = []
     for seed in range(605, 613):
         image, truth = scene(sigma, flux, poisson=True, side=20, seed=seed)
-        options = dict(psf_sigma=sigma, gain_e_per_adu=1)
+        options = {"psf_sigma": sigma, "gain_e_per_adu": 1}
         window, _ = residuals(image, truth, **options)
         fitted, normalized = residuals(image, truth, fit_psf=True, **options)
         samples.append((window, fitted, normalized))
@@ -109,3 +108,20 @@ def test_fast_fit_retains_precision_and_noise_scale(sigma):
     assert fitted < photon_rms * (1.05 + 4 / math.sqrt(2 * n_coords))
     assert fitted < 0.85 * window
     assert 0.88 < normalized < 1.08
+
+
+@pytest.mark.parametrize("binning", [1, 2])
+@pytest.mark.parametrize("fit", [False, True])
+def test_native_sensor_counts_on_tilted_sky(binning, fit):
+    y, x = np.mgrid[:321, :319]
+    star = 240 * np.exp(-((x - 146.3) ** 2 + (y - 174.7) ** 2) / 4.5)
+    image = np.rint(40000 + 2 * x - y + star).astype(np.uint16)
+    extractor = tetra3rs.CentroidExtractor()
+    opts = {"detection_binning": binning, "fit_psf": fit}
+    ref = extractor.extract(image.astype(np.float32), **opts).centroids[0]
+    for frame in (image, image.astype(">u2"), np.asfortranarray(image)):
+        c = extractor.extract(frame, **opts).centroids[0]
+        assert (c.x, c.y, c.brightness) == (ref.x, ref.y, ref.brightness)
+        np.testing.assert_array_equal(c.cov, ref.cov)
+        np.testing.assert_array_equal(c.shape, ref.shape)
+        assert math.hypot(c.x + 159 - 146.3, c.y + 160 - 174.7) < 0.01

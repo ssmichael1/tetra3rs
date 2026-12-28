@@ -191,15 +191,18 @@ impl HotPixelTest {
 /// background in the wings. With `hot` — the test and
 /// the raw-pixel noise σ — hot pixels in the window are replaced by the
 /// mean of their neighbours.
-pub(super) fn measure(
-    raw: &[f32],
+pub(super) fn measure<T: super::Pixel>(
+    raw: &[T],
     (w, h): (usize, usize),
-    bg: f32,
+    sky: impl Into<super::background::Sky>,
     (x0, y0): (f64, f64),
     win: &Window,
     max_drift: f64,
     hot: Option<(HotPixelTest, f32)>,
 ) -> Option<Measurement> {
+    let sky = sky.into();
+    let bg = sky.level;
+    let [dx, dy] = sky.slope;
     const MAX_ITER: usize = 10;
     let (mut x, mut y) = (x0, y0);
     let r = win.r;
@@ -241,9 +244,15 @@ pub(super) fn measure(
             let row = &raw[(r0 + i) * w + c0..(r0 + i) * w + c0 + n1];
             let (wy0, yi) = (wy[i], i as f32);
             let (wy1, wy2) = (wy0 * yi, wy0 * yi * yi);
+            // Keep the plane anchored to the original peak as the window
+            // moves. Evaluate the sky in the same precision as the pixels
+            // so sub-ulp variations on a flat frame do not shift stars.
+            let base = bg + dy * ((r0 + i) as f64 - y0) as f32 + dx * (c0 as f64 - x0) as f32;
+            let sky_at = |j: usize| base + dx * j as f32;
             for (j, &p) in row.iter().enumerate() {
+                let p = p.into();
                 all_finite &= p.is_finite();
-                let d = if p.is_finite() { p - bg } else { 0.0 };
+                let d = if p.is_finite() { p - sky_at(j) } else { 0.0 };
                 cds[j] += d;
                 c0s[j] += wy0 * d;
                 c1s[j] += wy1 * d;
@@ -256,13 +265,21 @@ pub(super) fn measure(
             };
             let allowance = test.noise * sigma;
             // (`f32::max` skips NaN.)
-            if row.iter().copied().fold(f32::NEG_INFINITY, f32::max) - bg <= allowance {
+            if row
+                .iter()
+                .copied()
+                .map(Into::into)
+                .fold(f32::NEG_INFINITY, f32::max)
+                - base.min(sky_at(n1 - 1))
+                <= allowance
+            {
                 continue;
             }
             for (j, &p) in row.iter().enumerate() {
-                let d = p - bg;
+                let p = p.into();
+                let d = p - sky_at(j);
                 if d.is_finite() && d > allowance {
-                    let around = neighbour_mean(raw, (w, h), c0 + j, r0 + i) - bg;
+                    let around = neighbour_mean(raw, (w, h), c0 + j, r0 + i) - sky_at(j);
                     if test.is_hot(d, around, sigma) {
                         let delta = around - d;
                         cds[j] += delta;
@@ -317,7 +334,7 @@ pub(super) fn measure(
             if !all_finite {
                 for i in r0..r0 + n1 {
                     for j in c0..c0 + n1 {
-                        if !raw[i * w + j].is_finite() {
+                        if !raw[i * w + j].into().is_finite() {
                             let dx = j as f64 - (x + stx);
                             let dy = i as f64 - (y + sty);
                             if dx * dx + dy * dy <= 2.75 * 2.75 * win.sigma2 {
@@ -373,9 +390,15 @@ pub(super) fn measure(
 
 /// Mean of the finite pixels edge-adjacent to `(x, y)`; NaN (never above
 /// any threshold) when there is none.
-pub(super) fn neighbour_mean(raw: &[f32], (w, h): (usize, usize), x: usize, y: usize) -> f32 {
+pub(super) fn neighbour_mean<T: super::Pixel>(
+    raw: &[T],
+    (w, h): (usize, usize),
+    x: usize,
+    y: usize,
+) -> f32 {
     let (mut sum, mut n) = (0.0_f32, 0u32);
-    let mut add = |p: f32| {
+    let mut add = |p: T| {
+        let p = p.into();
         if p.is_finite() {
             sum += p;
             n += 1;
