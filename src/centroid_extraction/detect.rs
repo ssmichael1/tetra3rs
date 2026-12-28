@@ -256,7 +256,7 @@ pub(super) fn extract(
     let regions = runs::sweep_runs_mask(wd, hd, words_per_row, mask);
     let (offsets, order) = regions.group_by_region();
 
-    // ── 4–5. Peaks and measurement, one task per region ──
+    // ── 4–5. Peaks and measurement ──
     let win = Window::new(cfg.psf_sigma.max(MIN_WINDOW_SIGMA));
     let win_sigma2 = win.sigma2;
     let ctx = Ctx {
@@ -275,12 +275,25 @@ pub(super) fn extract(
         hot: cfg.reject_hot_pixels.then(|| HotPixelTest::new(win_sigma2)),
         raw_noise_per_det: 1.0 / noise_gain as f64,
     };
-    let per_region: Vec<Vec<Star>> =
-        par::map_indices_init(regions.n_regions, Vec::new, |peaks, kreg| {
-            let region_runs = &order[offsets[kreg] as usize..offsets[kreg + 1] as usize];
-            ctx.region(region_runs, peaks)
-        });
-    let stars: Vec<Star> = per_region.into_iter().flatten().collect();
+    // Group consecutive regions so isolated stars share one output buffer.
+    // Both the indexed map and the loop within each batch preserve region
+    // order, including the tie-break for equally bright stars.
+    const BATCH: usize = 16;
+    let batches = par::map_indices_init(
+        regions.n_regions.div_ceil(BATCH),
+        RegionScratch::default,
+        |scratch, batch| {
+            let start = batch * BATCH;
+            let end = (start + BATCH).min(regions.n_regions);
+            let mut stars = Vec::new();
+            for k in start..end {
+                let region_runs = &order[offsets[k] as usize..offsets[k + 1] as usize];
+                ctx.region(region_runs, scratch, &mut stars);
+            }
+            stars
+        },
+    );
+    let stars: Vec<Star> = batches.into_iter().flatten().collect();
 
     // PSF width actually seen: the median over well-measured stars.
     let mut widths: Vec<f32> = stars.iter().filter_map(|st| st.psf_sigma).collect();
@@ -300,6 +313,13 @@ pub(super) fn extract(
         num_blobs_raw: regions.n_regions,
         psf_sigma_estimate,
     })
+}
+
+/// Temporary peak data reused across regions in each worker.
+#[derive(Default)]
+struct RegionScratch {
+    peaks: Vec<(f32, u32, u32)>,
+    accepted: Vec<(f64, f64)>,
 }
 
 /// One accepted detection.
@@ -402,11 +422,12 @@ impl Ctx<'_> {
     /// is the region's reason to exist and needs no further test. A fainter
     /// one must prove it is a separate source and not noise or PSF
     /// structure riding on a neighbour's wing.
-    fn region(&self, region_runs: &[u32], peaks: &mut Vec<(f32, u32, u32)>) -> Vec<Star> {
+    fn region(&self, region_runs: &[u32], scratch: &mut RegionScratch, out: &mut Vec<Star>) {
+        let RegionScratch { peaks, accepted } = scratch;
         let (w, h, cfg) = (self.w, self.h, self.cfg);
         let extent = self.regions.extent(region_runs);
         if extent.npix * self.b * self.b > cfg.max_pixels {
-            return Vec::new();
+            return;
         }
         peaks.clear();
         for &i in region_runs {
@@ -422,7 +443,7 @@ impl Ctx<'_> {
         // depend on how the runs were visited.
         peaks.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then((a.2, a.1).cmp(&(b.2, b.1))));
         let Some(&(_, pc, pr)) = peaks.first() else {
-            return Vec::new();
+            return;
         };
         let s2 = self.win.sigma2;
         // A measurement starts at a detection-pixel center, which is up to
@@ -458,13 +479,10 @@ impl Ctx<'_> {
         // region yields that one centroid.
         let on_plateau = primary.is_some_and(|m| m.mean_var() > 0.8 * s2 || !m.converged);
         if saturated || on_plateau {
-            return self
-                .region_com(region_runs, bg, sigma_raw)
-                .into_iter()
-                .collect();
+            out.extend(self.region_com(region_runs, bg, sigma_raw));
+            return;
         }
-        let mut out = Vec::new();
-        let mut accepted: Vec<(f64, f64)> = Vec::new();
+        accepted.clear();
         if let Some(p) = primary {
             accepted.push((p.x, p.y));
             out.extend(self.finish(&p, sigma_raw));
@@ -500,7 +518,6 @@ impl Ctx<'_> {
             accepted.push((m.x, m.y));
             out.extend(self.finish(&m, sigma_raw));
         }
-        out
     }
 
     /// The hot-pixel test for a measurement under raw-pixel noise `sigma_raw`.
