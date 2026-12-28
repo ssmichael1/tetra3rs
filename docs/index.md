@@ -1,43 +1,42 @@
 # tetra3rs
 
+Identify stars and recover a camera’s inertial pointing from a single exposure.
+{ .home-lead }
+
 [![Crates.io](https://img.shields.io/crates/v/tetra3)](https://crates.io/crates/tetra3)
 [![PyPI](https://img.shields.io/pypi/v/tetra3rs)](https://pypi.org/project/tetra3rs/)
 [![docs.rs](https://img.shields.io/docsrs/tetra3)](https://docs.rs/tetra3)
 [![License](https://img.shields.io/crates/l/tetra3)](https://github.com/ssmichael1/tetra3rs/blob/main/LICENSE)
 
-A fast, robust lost-in-space star plate solver written in Rust with Python bindings.
+Start with pixels or measured star positions and an approximate horizontal
+field of view. The Rust solver and Python bindings return the attitude,
+catalog matches and a mapping between pixels and sky coordinates.
 
-Given a set of star centroids extracted from a camera image, tetra3rs identifies the stars against a catalog and returns the camera's pointing direction as a quaternion — no prior attitude estimate required.
+[**Solve a TESS image**](getting-started/quickstart.md){ .md-button .md-button--primary }
+[Python API](api/index.md){ .md-button }
+[Rust API](https://docs.rs/tetra3/){ .md-button }
 
-!!! warning "Alpha Status"
-    The core solver is based on well-vetted algorithms but has only been tested against a limited set of images. The API is not yet stable and may change between releases.
+![Sector 1 star positions and matched catalog stars, with a detail around the image center](assets/tess-solve.png)
 
-## Features
+## Choose a workflow
 
-- **Lost-in-space solving** — determines attitude from star patterns with no initial guess
-- **Fast** — geometric hashing of 4-star patterns with breadth-first (brightest-first) search
-- **Robust** — verification scores each match against the local density of catalog stars
-- **Multiscale** — supports a range of field-of-view scales in a single database
-- **Proper motion** — propagates Gaia DR3 / Hipparcos catalog positions to any observation epoch
-- **Compact binary databases** — databases serialize with [postcard](https://docs.rs/postcard) in a portable, lightweight format
-- **Centroid extraction** — detect stars from in-memory pixel data with matched-filter detection against a locally measured background and noise, automatic separation of close pairs, and a Gaussian-windowed sub-pixel centroid measured on the raw pixels, with a position covariance for every star (accepts a decoded `DynamicImage` or a raw `&[f32]` pixel buffer); `CentroidExtractor` keeps the working buffers between frames
-- **Camera model** — unified intrinsics struct (focal length, optical center, parity, distortion) used throughout the pipeline
-- **Distortion calibration** — fit SIP polynomial or Brown-Conrady radial distortion models from one or more solved images via `calibrate_camera`
-- **WCS output** — solve results include FITS-standard WCS fields (CD matrix, CRVAL) and pixel↔sky coordinate conversion methods
-- **Attitude covariance** — every solution carries the 3×3 covariance of its refined attitude parameters (roll and boresight offsets) from the refinement's normal equations, with 1σ values via `attitude_sigma_rad()`
-- **Stellar aberration** — optional correction for the ~20″ apparent shift caused by the observer's barycentric velocity
-
-## Quick Links
-
-| | |
+| Goal | Start here |
 |---|---|
-| **[Installation](getting-started/installation.md)** | Install from PyPI or build from source |
-| **[Quick Start](getting-started/quickstart.md)** | Get solving in minutes |
-| **[Concepts](concepts/algorithm.md)** | Understand the algorithm and coordinate conventions |
-| **[API Reference](api/index.md)** | Full Python API documentation |
-| **[Tutorials](tutorials/index.md)** | Interactive Jupyter notebook examples |
+| Process camera pixels | [Measure centroids](concepts/centroid-extraction.md) and [solve a field](guide/blind.md) |
+| Use existing star positions | [Check pixel coordinates](concepts/coordinates.md) and [choose a database](getting-started/catalog.md) |
+| Follow a sequence of frames | [Track from an attitude hint](concepts/tracking.md) |
+| Improve accuracy | [Calibrate distortion](guide/calibration.md) and [interpret uncertainty](concepts/uncertainty.md) |
+| Compare results with FITS | [Convert between pixels and sky](concepts/wcs.md) and [check validation results](validation.md) |
+| Deploy on a microcontroller | [Build without the standard library](getting-started/installation.md#no_std) |
+
+!!! warning "Alpha releases"
+    The API may change between releases. Check the
+    [changelog](https://github.com/ssmichael1/tetra3rs/blob/main/CHANGELOG.md)
+    for breaking changes. Features marked **Unreleased** require a source build
+    containing the change.
 
 ## Credits
+
 
 This project is based upon the **tetra3** / **cedar-solve** algorithms:
 

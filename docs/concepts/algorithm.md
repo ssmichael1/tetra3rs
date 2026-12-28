@@ -6,7 +6,7 @@ tetra3rs implements a geometric hashing algorithm for lost-in-space star identif
 
 ### 1. Pattern Generation (offline)
 
-Select combinations of 4 bright centroids and compute 6 pairwise angular separations. These are normalized into 5 edge ratios — a geometric invariant that is independent of the camera's pointing direction and rotation. The edge ratios are quantized into a hash key and stored in a precomputed hash table.
+Select combinations of 4 bright catalog stars and compute 6 pairwise angular separations. These are normalized into 5 edge ratios — a geometric invariant that is independent of the camera's pointing direction and rotation. The edge ratios are quantized into a hash key and stored in a precomputed hash table.
 
 ### 2. Hash Lookup
 
@@ -32,7 +32,7 @@ Each matched pattern also yields a *measured* FOV (from the ratio of catalog to 
 
 Refine the solution using *all* matched star pairs (not just the initial 4) via a constrained 3-DOF tangent-plane fit (rotation angle θ + CRVAL offset, pixel scale locked). The fit iterates internally: each pass re-fits the parameters, sigma-clips outliers, re-projects catalog stars, and re-matches centroids using the improved solution, stopping once the match set is stable. The solver then scores the refined attitude again using the measured RMSE with a floor of half a pixel. Tight clusters of matches generally stand out more clearly at this scale.
 
-The result is FITS-standard WCS output — a CD matrix and CRVAL reference point — allowing direct pixel↔sky coordinate conversions. The same normal equations give the solution's **attitude covariance**: `attitude_cov_rad2` is the 3×3 covariance of `[θ, ξ₀, η₀]` (roll, boresight tangent-plane offsets), `σ²·(JᵀJ)⁻¹` with `σ²` the residual variance over `2n − 3` degrees of freedom, and `attitude_sigma_rad()` returns the three 1σ values. When the solve was given an observer velocity, `observer_velocity_km_s` records it so `calibrate_camera` can apply the same aberration correction per image.
+The result is FITS-standard WCS output — a CD matrix and CRVAL reference point — allowing direct pixel↔sky coordinate conversions. The same normal equations give the solution's **attitude covariance**: `attitude_cov_rad2` is the 3×3 covariance of `[θ, ξ₀, η₀]` (roll, boresight tangent-plane offsets), `σ²·(JᵀJ)⁻¹` with `σ²` the residual variance over `2n − 3` degrees of freedom, and [Rust `solution.attitude_sigma_rad()` and Python `result.attitude_sigma_rad`](uncertainty.md) return the three 1σ values. When the solve was given an observer velocity, `observer_velocity_km_s` records it so `calibrate_camera` can apply the same aberration correction per image.
 
 ## Parity Flip Detection
 
@@ -58,7 +58,7 @@ The search can be bounded by:
 
 ### Adaptive search for crowded fields
 
-Set `initial_centroid_limit=500` in Python or call
+**Unreleased.** Set `initial_centroid_limit=500` in Python or call
 `db.solve_from_centroids_adaptive(&centroids, &config, 500)` in Rust to try
 the brightest 500 usable detections first. The limit must be at least five.
 Ties preserve input order. Without brightness information the first usable

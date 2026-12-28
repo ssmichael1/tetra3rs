@@ -7,8 +7,10 @@ Python API documentation for tetra3rs, auto-generated from type stubs.
 | Class | Description |
 |-------|-------------|
 | [`SolverDatabase`](solver-database.md) | Star pattern database — generate, save/load, and solve |
-| [`CameraModel`](camera-model.md) | Camera intrinsics — focal length, optical center, parity, distortion |
+| [`CatalogStar`](solver-database.md#tetra3rs.CatalogStar) | Catalog identifiers, positions and magnitudes |
+| [`CameraModel`](camera-model.md) | Camera intrinsics — focal length, projection offset, parity, distortion |
 | [`SolveResult`](solve-result.md) | Plate-solve result — attitude, WCS, matched stars, pixel↔sky conversions |
+| [`SolveFailure`](solve-result.md#tetra3rs.SolveFailure) | Failure status and elapsed solve time |
 | [`CalibrateResult`](calibrate-result.md) | Camera calibration result — fitted camera model and statistics |
 
 ## Centroid Extraction
@@ -32,3 +34,4 @@ Python API documentation for tetra3rs, auto-generated from type stubs.
 | Function | Description |
 |----------|-------------|
 | [`earth_barycentric_velocity()`](functions.md#tetra3rs.earth_barycentric_velocity) | Approximate Earth barycentric velocity for aberration correction |
+| [`reset_log_cache()`](functions.md#tetra3rs.reset_log_cache) | Refresh the cached logging level |

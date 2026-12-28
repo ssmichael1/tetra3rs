@@ -211,7 +211,7 @@ impl PySolverDatabase {
     ///         the hint, nearest-neighbor matches them to centroids, and runs the
     ///         same verification + WCS refine path as lost-in-space. Typical use:
     ///         video-rate tracking where each frame's solve seeds the next.
-    ///         Succeeds with as few as 3 matched stars (vs. 4 for LIS). On
+    ///         Succeeds with as few as 3 matched stars (LIS needs at least 5 usable centroids). On
     ///         failure falls back to lost-in-space unless ``strict_hint`` is True.
     ///     hint_uncertainty_deg: Angular uncertainty of the attitude hint, in degrees.
     ///     hint_uncertainty_rad: Angular uncertainty of the attitude hint, in radians.
@@ -606,10 +606,8 @@ impl PySolverDatabase {
     /// - ``"polynomial"`` (default) — SIP-like polynomial of the given
     ///   ``order``. Captures arbitrary 2D distortion including tangential
     ///   and decentering terms; preferred for off-axis CCDs (e.g. TESS).
-    /// - ``"radial"`` — Brown-Conrady ``(k1, k2, k3)`` radial distortion.
-    ///   Three parameters total — well-conditioned with few matches and the
-    ///   standard model in computer-vision camera calibration. Assumes
-    ///   distortion is symmetric about the optical center.
+    /// - ``"radial"`` — Brown-Conrady radial and tangential coefficients
+    ///   ``(k1, k2, k3, p1, p2)`` fitted jointly with the optical center and focal scale.
     ///
     /// Args:
     ///     solve_results: A SolveResult, or a list that may mix SolveResult

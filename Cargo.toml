@@ -114,3 +114,6 @@ required-features = ["image"]
 name = "centroid_bench"
 required-features = ["image"]
 
+[[example]]
+name = "first_solve"
+required-features = ["image"]

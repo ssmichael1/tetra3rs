@@ -29,30 +29,34 @@ and the centered coordinates handed to / returned by the solver are
 - For **odd** dimensions it is the center of the single middle pixel.
 - `+X` is to the right, `+Y` is downward.
 
-This matches the geometric-center convention used by **FITS WCS, astropy,
-astrometry.net, OpenCV, and scikit-image** (FITS' 1-indexed center
-`(W+1)/2` is the same point as the 0-indexed `(W−1)/2`), so a `crpix` taken
-from any of those tools can be used directly.
+FITS stores absolute, one-based reference pixels. Convert them to centered
+offsets before setting `CameraModel.crpix`. For a crop with unchanged axis
+directions, let `left` and `top` count the removed columns and rows.
 
-This applies to:
+```python
+from astropy.io import fits
+
+header = fits.getheader("data/tess_same_ccd/sector01_cam1_ccd1.fits", ext=1)
+height, width = image.shape
+left, top = 44, 0  # TESS Quick Start crop. Use 0, 0 for an uncropped image.
+crpix = [
+    header["CRPIX1"] - left - (width + 1) / 2,
+    header["CRPIX2"] - top - (height + 1) / 2,
+]
+```
+
+For zero-based positions such as an OpenCV principal point, subtract the
+crop origin and `((width - 1) / 2, (height - 1) / 2)` instead. Account for any
+flips or resampling separately. Converting the reference point alone does
+not import the full WCS.
+
+These APIs use centered coordinates:
 
 - Input centroids (both `Centroid` objects and numpy arrays)
 - `SolveResult.pixel_to_world()` / `world_to_pixel()` inputs and outputs
 - `ExtractionResult.centroids` returned by `extract_centroids()`
 
-!!! note "Centered origin — not a corner origin"
-    tetra3rs always uses a **center origin**: the boresight, the gnomonic
-    projection, and the distortion field are all symmetric about the image
-    center, so that is the natural reference for pointing geometry. This
-    differs from image-processing libraries (numpy, OpenCV indexing), which
-    use a **top-left corner** origin with the first pixel center at `(0, 0)`
-    because it suits raster array access, not pointing.
-
-    You only deal with the corner convention at the *input* boundary: if your
-    centroids are corner-indexed (e.g. raw detector row/column), subtract
-    `((W−1)/2, (H−1)/2)` to convert them to the center origin before passing
-    them to the solver. `extract_centroids()` already returns center-origin
-    coordinates.
+The extractor already centers its results. Only apply the conversion once.
 
 !!! warning "Changed in 0.8.0"
     Earlier versions placed the origin at `(W/2, H/2)` — a half-pixel right of
@@ -67,8 +71,7 @@ This applies to:
 geometric image center:
 
 - `crpix = [0, 0]` (default) puts the projection origin at the geometric
-  center, so the boresight (+Z) is the sky direction imaged at the center
-  pixel.
+  center. In a pinhole model, this is where the boresight projects.
 - `crpix = [dx, dy]` moves the projection origin by `(dx, dy)` pixels; the
   solver subtracts `crpix` from each pixel coordinate before projecting.
 
@@ -96,20 +99,12 @@ The solved attitude is available as:
 - A **3×3 rotation matrix** (`rotation_matrix_icrs_to_camera`) mapping ICRS
   unit vectors to camera-frame unit vectors.
 - Decomposed **RA, Dec, Roll** angles.
+- In Python, a scalar-first Hamilton quaternion (`result.quaternion`).
 - In the Rust API, a `UnitQuaternion` (`qicrs2cam`).
 
 ### What the attitude points at
 
-The solved attitude's boresight — camera **+Z**, equivalently the reported
-**RA/Dec** — is the sky direction that images onto the **projection origin**:
-the center pixel `((W−1)/2, (H−1)/2)` when `crpix = [0, 0]`, or the `crpix`
-location when set.
-
-!!! important "Center pixel, not the optical boresight"
-    +Z points at the sky direction landing on the **center pixel**, *not* at
-    the camera's optical/lens axis. On a real camera the optical axis (the
-    distortion center, `RadialDistortion::center`) generally falls on a
-    *different* pixel, so it corresponds to a slightly different sky
-    direction. tetra3rs always reports the attitude of the center-pixel
-    boresight; if you need the pointing of the optical axis, project that
-    pixel through `pixel_to_world()`.
+The quaternion maps ICRS to camera coordinates. Camera +Z gives the
+boresight. To find the direction of a particular detector location,
+use the full camera model, including any projection offset and distortion.
+For the geometric center, call `result.pixel_to_world(0.0, 0.0)`.
