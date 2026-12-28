@@ -366,13 +366,25 @@ impl Ctx<'_> {
         ((c * self.b) as f64 + off, (r * self.b) as f64 + off)
     }
 
-    /// Whether any raw pixel under detection pixel `(c, r)` is saturated.
-    fn saturated(&self, c: usize, r: usize) -> bool {
+    /// Saturated hot pixels must go through the usual windowed repair.
+    /// Only a saturated stellar core should trigger the region centroid.
+    fn saturated(&self, c: usize, r: usize, bg: f32, sigma_raw: f64) -> bool {
         let Some(sat) = self.cfg.saturation_level else {
             return false;
         };
         let b = self.b;
-        (r * b..r * b + b).any(|rr| (c * b..c * b + b).any(|cc| self.raw[rr * self.w + cc] >= sat))
+        (r * b..r * b + b).any(|rr| {
+            (c * b..c * b + b).any(|cc| {
+                let p = self.raw[rr * self.w + cc];
+                p.is_finite()
+                    && p >= sat
+                    && self.hot.is_none_or(|test| {
+                        let around =
+                            super::measure::neighbour_mean(self.raw, (self.w, self.h), cc, rr);
+                        !test.is_hot(p - bg, around - bg, sigma_raw as f32)
+                    })
+            })
+        })
     }
 
     /// Background level and raw-pixel noise σ at detection pixel `(c, r)`.
@@ -422,7 +434,7 @@ impl Ctx<'_> {
         // test, and a little more room to settle than the others.
         let (pc, pr) = (pc as usize, pr as usize);
         let (bg, sigma_raw) = self.local_stats(pc, pr);
-        let saturated = self.saturated(pc, pr);
+        let saturated = self.saturated(pc, pr, bg, sigma_raw);
         let primary = if saturated {
             None
         } else {
