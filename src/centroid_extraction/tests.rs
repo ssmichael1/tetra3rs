@@ -1,7 +1,7 @@
 //! Unit tests for the extraction pipeline, on synthetic frames with known
 //! star positions.
 
-use super::background::{clipped_noise_sigma, quantization_step, BlockStats};
+use super::background::{clipped_noise_sigma, frame_levels, BlockStats};
 use super::measure::{measure, unwindowed_shape, HotPixelTest, Window};
 use super::*;
 use rand::rngs::StdRng;
@@ -443,11 +443,23 @@ fn black_clipped_frame_does_not_flood() {
 fn quantization_step_sees_integer_data_only() {
     let mut rng = StdRng::seed_from_u64(41);
     let cont = Frame::new(256, 256, 1.5).render(&mut rng);
-    assert!(quantization_step(&cont) < 0.05 * READ_NOISE);
+    assert!(frame_levels(&cont, 256, 256).0 < 0.05 * READ_NOISE);
     let ints: Vec<f32> = cont.iter().map(|p| p.round()).collect();
-    assert_eq!(quantization_step(&ints), 1.0);
-    assert_eq!(quantization_step(&[7.0; 100]), 0.0);
-    assert_eq!(quantization_step(&[f32::NAN; 100]), 0.0);
+    assert_eq!(frame_levels(&ints, 256, 256).0, 1.0);
+    assert_eq!(frame_levels(&[7.0; 100], 10, 10).0, 0.0);
+    assert_eq!(frame_levels(&[f32::NAN; 100], 10, 10), (0.0, None));
+}
+
+#[test]
+fn frame_levels_resist_diagonal_artifacts() {
+    // The old stride of 4097 samples exactly the main diagonal. A two-level
+    // artifact there gave a 160-count noise step and a spurious clip level.
+    let n = 4096;
+    let mut pixels: Vec<f32> = (0..n * n).map(|i| 100.0 + (i % 257) as f32).collect();
+    for i in 0..n {
+        pixels[i * (n + 1)] = if i % 2 == 0 { 20.0 } else { 180.0 };
+    }
+    assert_eq!(frame_levels(&pixels, n, n), (1.0, None));
 }
 
 #[test]

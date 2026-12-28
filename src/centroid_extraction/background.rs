@@ -529,8 +529,7 @@ impl BlockGrid {
 /// 0.1% quantile of a sparse sample, so that a few dead pixels below the
 /// clip level do not hide it. `None` for an ordinary frame, whose lowest
 /// value is the thin end of the noise distribution.
-pub(super) fn black_level(pixels: &[f32]) -> Option<f32> {
-    let mut vals = sparse_sample(pixels);
+fn black_level(vals: &mut [f32]) -> Option<f32> {
     if vals.is_empty() {
         return None;
     }
@@ -540,17 +539,42 @@ pub(super) fn black_level(pixels: &[f32]) -> Option<f32> {
     (at_level * 100 >= vals.len()).then_some(level)
 }
 
-/// About 4096 finite pixels spread evenly over the frame.
-fn sparse_sample(pixels: &[f32]) -> Vec<f32> {
-    const SAMPLES: usize = 4096;
-    // An odd stride walks every column residue of an even-width image.
-    let stride = (pixels.len() / SAMPLES).max(1) | 1;
-    pixels
-        .iter()
-        .step_by(stride)
-        .copied()
-        .filter(|v| v.is_finite())
-        .collect()
+/// Estimate the quantization step and black level from the same finite pixels.
+/// A fixed stride can follow a single diagonal (4097 on a 4096² frame).
+/// Sample one jittered pixel per tile instead. A local, fixed xorshift32
+/// sequence keeps the positions independent of frame content and threading.
+pub(super) fn frame_levels(pixels: &[f32], w: usize, h: usize) -> (f32, Option<f32>) {
+    const SIDE: usize = 64;
+    const BUDGET: usize = SIDE * SIDE;
+    let mut vals = Vec::with_capacity(pixels.len().min(BUDGET));
+    if pixels.len() <= BUDGET {
+        vals.extend(pixels.iter().copied().filter(|v| v.is_finite()));
+    } else {
+        // On narrow frames spend the unused sample budget along the long axis.
+        let nx = w.min(BUDGET / h.min(SIDE));
+        let ny = h.min(BUDGET / nx);
+        let mut seed = 0x9e37_79b9_u32;
+        let mut pick = |tile: usize, count: usize, size: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            // Width and height are u32. Widen before scaling on 32-bit hosts.
+            let edge = |i: usize| i as u64 * size as u64 / count as u64;
+            let lo = edge(tile);
+            (lo + ((seed as u64 * (edge(tile + 1) - lo)) >> 32)) as usize
+        };
+        for row in 0..ny {
+            for col in 0..nx {
+                let x = pick(col, nx, w);
+                let y = pick(row, ny, h);
+                let v = pixels[y * w + x];
+                if v.is_finite() {
+                    vals.push(v);
+                }
+            }
+        }
+    }
+    (quantization_step(&mut vals), black_level(&mut vals))
 }
 
 /// The quantization step of the pixel values near the background level:
@@ -563,12 +587,11 @@ fn sparse_sample(pixels: &[f32]) -> Vec<f32> {
 /// median (integer frames whose noise is well under one count), where a
 /// measured σ collapses to zero and the detection threshold would
 /// otherwise sit on the background itself.
-pub(super) fn quantization_step(pixels: &[f32]) -> f32 {
-    let mut vals = sparse_sample(pixels);
+fn quantization_step(vals: &mut [f32]) -> f32 {
     if vals.is_empty() {
         return 0.0;
     }
-    let median = midpoint_f32(&mut vals);
+    let median = midpoint_f32(vals);
     let gap = vals
         .iter()
         .map(|&v| (v - median).abs())
