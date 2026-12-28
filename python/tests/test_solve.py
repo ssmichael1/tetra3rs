@@ -686,6 +686,33 @@ class TestTrackingMode:
         stars = skyview_db.cone_search(ra, dec, fov_deg)
         return project_stars_tan(stars[:50], ra, dec, f_px, image_size)
 
+    def test_tracking_refits_after_outlier_rejection(self, skyview_db):
+        """A clipped centroid must have no influence on the final attitude."""
+        frame = self._make_centroids(skyview_db, 83.0, -1.0, 10.0, 2048)
+        frame.pop(16)  # Exclude a close double from this Orion fixture.
+        opts = dict(fov_estimate_deg=10.0, image_width=2048, image_height=2048)
+        initial = skyview_db.solve_from_centroids(frame, **opts)
+        assert initial
+        opts.update(
+            camera_model=initial.camera_model,
+            attitude_hint=initial.quaternion,
+            hint_uncertainty_deg=1.0,
+            strict_hint=True,
+        )
+        clean = skyview_db.solve_from_centroids(frame[1:], **opts)
+        c = frame[0]
+        frame[0] = tetra3rs.Centroid(c.x + 10, c.y, c.brightness)
+        clipped = skyview_db.solve_from_centroids(frame, **opts)
+        assert clean and clipped
+        # The reference frame omits index zero, so shift its indices back.
+        assert set(zip(clean.matched_catalog_ids, clean.matched_centroids + 1)) == set(
+            zip(clipped.matched_catalog_ids, clipped.matched_centroids)
+        )
+        assert clipped.rmse_arcsec < 0.05
+        assert angular_sep_deg(
+            clean.ra_deg, clean.dec_deg, clipped.ra_deg, clipped.dec_deg
+        ) * 3600 < 0.05
+
     @pytest.mark.parametrize(
         "hint_kind",
         ["quaternion", "rotation_matrix", "quaternion_f32", "rotation_matrix_f32"],
