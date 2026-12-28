@@ -40,8 +40,8 @@ trait Pixel: numpy::Element + Copy {
 
     /// Convert a contiguous run of pixels. Default is the element-wise cast;
     /// `f32` overrides it with a plain memcpy.
-    fn slice_to_f32(s: &[Self]) -> Vec<f32> {
-        s.iter().map(|&v| v.to_f32()).collect()
+    fn extend_f32(pixels: &mut Vec<f32>, s: &[Self]) {
+        pixels.extend(s.iter().map(|&v| v.to_f32()));
     }
 }
 
@@ -62,8 +62,8 @@ impl Pixel for f32 {
     fn to_f32(self) -> f32 {
         self
     }
-    fn slice_to_f32(s: &[f32]) -> Vec<f32> {
-        s.to_vec()
+    fn extend_f32(pixels: &mut Vec<f32>, s: &[f32]) {
+        pixels.extend_from_slice(s);
     }
 }
 
@@ -72,7 +72,7 @@ impl Pixel for f32 {
 /// Supported dtypes: float64, float32, uint8, uint16, int16. Non-native byte
 /// order (e.g. the big-endian `>f4` that `np.frombuffer` produces from FITS
 /// data) is converted to native order first.
-fn image_to_f32(image: &Bound<'_, pyo3::PyAny>) -> PyResult<(Vec<f32>, u32, u32)> {
+fn image_to_f32(image: &Bound<'_, pyo3::PyAny>, pixels: &mut Vec<f32>) -> PyResult<(u32, u32)> {
     use pyo3::exceptions::PyTypeError;
 
     // Require a numpy array. A plain list (or anything without `dtype`) should
@@ -96,7 +96,7 @@ fn image_to_f32(image: &Bound<'_, pyo3::PyAny>) -> PyResult<(Vec<f32>, u32, u32)
     if !is_native {
         let native_dtype = dtype.call_method1("newbyteorder", ("=",))?;
         let converted = image.call_method1("astype", (native_dtype,))?;
-        return image_to_f32(&converted);
+        return image_to_f32(&converted, pixels);
     }
 
     let kind: String = dtype.getattr("kind")?.extract()?;
@@ -108,24 +108,28 @@ fn image_to_f32(image: &Bound<'_, pyo3::PyAny>) -> PyResult<(Vec<f32>, u32, u32)
     /// than ndarray's generic strided iterator on a 2048² frame); any other
     /// layout (Fortran order, negative/step strides) takes the strided path.
     /// Both produce identical values.
-    fn arr_to_f32<T: Pixel>(image: &Bound<'_, pyo3::PyAny>) -> PyResult<(Vec<f32>, u32, u32)> {
+    fn arr_to_f32<T: Pixel>(
+        image: &Bound<'_, pyo3::PyAny>,
+        pixels: &mut Vec<f32>,
+    ) -> PyResult<(u32, u32)> {
         let arr: PyReadonlyArray2<T> = image.extract()?;
         let a = arr.as_array();
         let h = a.shape()[0] as u32;
         let w = a.shape()[1] as u32;
-        let pixels = match a.as_slice() {
-            Some(s) => T::slice_to_f32(s),
-            None => a.iter().map(|&v| v.to_f32()).collect(),
-        };
-        Ok((pixels, w, h))
+        pixels.clear();
+        match a.as_slice() {
+            Some(s) => T::extend_f32(pixels, s),
+            None => pixels.extend(a.iter().map(|&v| v.to_f32())),
+        }
+        Ok((w, h))
     }
 
     match (kind.as_str(), itemsize) {
-        ("f", 8) => arr_to_f32::<f64>(image),
-        ("f", 4) => arr_to_f32::<f32>(image),
-        ("u", 1) => arr_to_f32::<u8>(image),
-        ("u", 2) => arr_to_f32::<u16>(image),
-        ("i", 2) => arr_to_f32::<i16>(image),
+        ("f", 8) => arr_to_f32::<f64>(image, pixels),
+        ("f", 4) => arr_to_f32::<f32>(image, pixels),
+        ("u", 1) => arr_to_f32::<u8>(image, pixels),
+        ("u", 2) => arr_to_f32::<u16>(image, pixels),
+        ("i", 2) => arr_to_f32::<i16>(image, pixels),
         _ => {
             let dtype_str: String = dtype.str()?.extract()?;
             Err(pyo3::exceptions::PyTypeError::new_err(format!(
@@ -327,9 +331,10 @@ pub(crate) fn extract_centroids(
     detection_binning: Option<u32>,
     threads: Option<usize>,
 ) -> PyResult<PyExtractionResult> {
-    let config = CentroidExtractionConfig {
-        psf_sigma,
+    PyCentroidExtractor::new().extract(
+        image,
         sigma_threshold,
+        psf_sigma,
         bg_block_size,
         max_centroids,
         saturation_level,
@@ -338,20 +343,8 @@ pub(crate) fn extract_centroids(
         max_elongation,
         reject_hot_pixels,
         detection_binning,
-    };
-    let (pixels, width, height) = image_to_f32(image)?;
-
-    // The image was copied into a pure-Rust buffer above; the extraction
-    // runs with the GIL released (so other Python threads keep running), on
-    // the module's own thread pool (see `threads`).
-    let result = crate::threads::run(image.py(), threads, pixels.len(), || {
-        tetra3::centroid_extraction::extract_centroids_from_raw(&pixels, width, height, &config)
-    })?
-    .map_err(crate::helpers::map_tetra3_err)?;
-
-    Ok(PyExtractionResult {
-        inner: result.into(),
-    })
+        threads,
+    )
 }
 
 /// The :func:`extract_centroids` pipeline with its working buffers kept
@@ -374,6 +367,8 @@ pub(crate) fn extract_centroids(
 #[pyclass(name = "CentroidExtractor", module = "tetra3rs")]
 pub(crate) struct PyCentroidExtractor {
     inner: tetra3::centroid_extraction::CentroidExtractor,
+    // Owned snapshot so the GIL can be released during extraction.
+    pixels: Vec<f32>,
 }
 
 #[pymethods]
@@ -382,6 +377,7 @@ impl PyCentroidExtractor {
     fn new() -> Self {
         Self {
             inner: tetra3::centroid_extraction::CentroidExtractor::new(),
+            pixels: Vec::new(),
         }
     }
 
@@ -434,13 +430,14 @@ impl PyCentroidExtractor {
             reject_hot_pixels,
             detection_binning,
         };
-        let (pixels, width, height) = image_to_f32(image)?;
+        let (width, height) = image_to_f32(image, &mut self.pixels)?;
+        let pixels = &self.pixels;
         let inner = &mut self.inner;
         // Input copied to a pure-Rust buffer; the extraction runs with the
         // GIL released (the `&mut self` borrow keeps Python from
         // re-entering), on the module's own thread pool (see `threads`).
         let result = crate::threads::run(image.py(), threads, pixels.len(), || {
-            inner.extract_from_raw(&pixels, width, height, &config)
+            inner.extract_from_raw(pixels, width, height, &config)
         })?
         .map_err(crate::helpers::map_tetra3_err)?;
         Ok(PyExtractionResult {

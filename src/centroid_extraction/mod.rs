@@ -369,14 +369,39 @@ fn sort_and_truncate_by_mass(centroids: &mut Vec<Centroid>, max_centroids: Optio
         .enumerate()
         .map(|(i, c)| (c.mass.unwrap_or(0.0), i as u32))
         .collect();
-    keys.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    if let Some(max) = max_centroids {
+    let order = |a: &(f32, u32), b: &(f32, u32)| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1));
+    if let Some(max) = max_centroids.filter(|&max| max < keys.len()) {
+        keys.select_nth_unstable_by(max, order);
         keys.truncate(max);
     }
+    keys.sort_unstable_by(order);
     *centroids = keys
         .iter()
         .map(|&(_, i)| centroids[i as usize].clone())
         .collect();
+}
+
+#[test]
+fn brightest_prefix_preserves_ties() {
+    let all: Vec<_> = (0..100)
+        .map(|i| Centroid {
+            x: i as f32,
+            y: 0.0,
+            mass: Some((i % 7) as f32),
+            cov: None,
+            shape: None,
+        })
+        .collect();
+    let mut sorted = all.clone();
+    sorted.sort_by(|a, b| b.mass.partial_cmp(&a.mass).unwrap());
+    for k in [0, 1, 15, 40, 99, 100, 101] {
+        let mut selected = all.clone();
+        sort_and_truncate_by_mass(&mut selected, Some(k));
+        assert!(selected
+            .iter()
+            .map(|c| c.x)
+            .eq(sorted.iter().take(k).map(|c| c.x)));
+    }
 }
 
 /// Validate that a raw pixel buffer matches the claimed dimensions.

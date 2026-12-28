@@ -910,6 +910,38 @@ class TestCentroidExtractor:
             assert len(fresh.centroids) >= 2
             assert self._flat(fresh) == self._flat(reused)
 
+    def test_reuse_across_dtypes_and_layouts(self):
+        extractor = tetra3rs.CentroidExtractor()
+        image = self._scene(240, 192, seed=54)
+        frames = [
+            image,
+            image[::-1, ::2].astype(np.uint16)[:, ::-1],
+            np.asfortranarray(image.astype(np.float64)),
+            image[:96, :160].astype(">f4"),
+            image.astype(np.int16).T,
+            image.clip(0, 255).astype(np.uint8),
+            image,
+        ]
+        for frame in frames:
+            reference = np.ascontiguousarray(frame, dtype=np.float32)
+            fresh = tetra3rs.extract_centroids(reference, threads=1)
+            reused = extractor.extract(frame, threads=2)
+            assert self._flat(reused) == self._flat(fresh)
+
+    def test_equal_brightness_keeps_region_order_across_batches(self):
+        # Identical, aligned stars in a constant background. More than one
+        # batch, including a partial batch at the end.
+        y, x = np.mgrid[-16:16, -16:16]
+        tile = (100 + 1000 * np.exp(-(x * x + y * y) / 4.5)).astype(np.float32)
+        image = np.tile(tile, (9, 11))
+        single = tetra3rs.extract_centroids(image, threads=1)
+        parallel = tetra3rs.CentroidExtractor().extract(image, threads=4)
+        assert self._flat(single) == self._flat(parallel)
+        assert len(single.centroids) == 99
+        assert len({c.brightness for c in single.centroids}) == 1
+        positions = [(c.y, c.x) for c in single.centroids]
+        assert positions == sorted(positions)
+
     def test_pickle_gives_a_working_extractor(self):
         extractor = tetra3rs.CentroidExtractor()
         image = self._scene(120, 90, seed=3)

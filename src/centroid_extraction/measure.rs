@@ -175,6 +175,10 @@ pub(super) fn measure(
     let n1 = (2 * r + 1) as usize;
     let mut wx = [0.0_f32; WIN_MAX];
     let mut wy = [0.0_f32; WIN_MAX];
+    // The hot-pixel test depends on raw pixels and fixed local statistics,
+    // never on the subpixel weights. Remember one clean window by its origin.
+    // Rare contaminated windows repeat the original row-ordered repairs.
+    let mut clean_origin = None;
     for iter in 0..MAX_ITER {
         let (xc, yc) = (x.round(), y.round());
         let (c0, r0) = (xc as isize - r, yc as isize - r);
@@ -182,6 +186,11 @@ pub(super) fn measure(
             return None;
         }
         let (c0, r0) = (c0 as usize, r0 as usize);
+        let check_hot = if clean_origin == Some((c0, r0)) {
+            None
+        } else {
+            hot
+        };
         let (fx, fy) = (x - xc, y - yc);
         win.weights(fx, &mut wx);
         win.weights(fy, &mut wy);
@@ -211,7 +220,9 @@ pub(super) fn measure(
             }
             // Hot pixels (rare): swap each one's contribution for that of
             // its neighbours' mean.
-            let Some((test, sigma)) = hot else { continue };
+            let Some((test, sigma)) = check_hot else {
+                continue;
+            };
             let allowance = test.noise * sigma;
             // (`f32::max` skips NaN.)
             if row.iter().copied().fold(f32::NEG_INFINITY, f32::max) - bg <= allowance {
@@ -231,6 +242,9 @@ pub(super) fn measure(
                     }
                 }
             }
+        }
+        if !repaired {
+            clean_origin = Some((c0, r0));
         }
         let (mut s0, mut sx, mut sy, mut sxx, mut syy, mut sxy, mut sd) = (
             0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64,
@@ -394,4 +408,28 @@ pub(super) fn elongation(moments: [f64; 3]) -> f64 {
     let det = cxx * cyy - cxy * cxy;
     let disc = (tr * tr - 4.0 * det).max(0.0).sqrt();
     ((tr + disc) / (tr - disc).max(1e-12)).sqrt()
+}
+
+#[test]
+fn hot_pixel_check_follows_integer_window_moves() {
+    let win = Window::new(1.5);
+    let hot = Some((HotPixelTest::new(win.sigma2), 1.0));
+    let star: Vec<f32> = (0..32 * 32)
+        .map(|i| {
+            let dx = (i % 32) as f64 - 16.2;
+            let dy = (i / 32) as f64 - 16.2;
+            (1000.0 * (-(dx * dx + dy * dy) / (2.0 * win.sigma2)).exp()) as f32
+        })
+        .collect();
+    for (stride, start) in [(1, (15.0, 16.0)), (32, (16.0, 15.0))] {
+        for (offset, expected) in [(5, true), (-6, false)] {
+            // Moving from 15 to 16 adds row or column 21 and drops 10.
+            let mut pixels = star.clone();
+            pixels[(16 * 32 + 16 + offset * stride) as usize] = 65535.0;
+            let m = measure(&pixels, (32, 32), 0.0, start, &win, 3.0, hot).unwrap();
+            assert!(m.converged);
+            assert_eq!(m.repaired, expected);
+            assert!((m.x - 16.2).hypot(m.y - 16.2) < 0.01);
+        }
+    }
 }
