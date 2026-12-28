@@ -1,8 +1,14 @@
-# Your first plate solve
+# Single-exposure plate solving
 
-Find the pointing of TESS camera 1, CCD 1 in Sector 1. Both examples use the
-same exposure. Download it once from the directory where you will run the
-example. For Rust, use the root of a tetra3rs checkout.
+The Python and Rust examples determine the sky coordinates of the center
+of an image from NASA’s Transiting Exoplanet Survey Satellite (TESS).
+The satellite monitors stellar brightness to detect transiting exoplanets.
+Both examples use the same exposure from Sector 1, Camera 1, CCD 1.
+Only the pixel data and an approximate field of view are needed from the
+observation. The solver receives no pointing estimate from the FITS header.
+
+Download the exposure in the working directory. The Rust example assumes
+the repository root as its working directory.
 
 ```sh
 mkdir -p data/tess_same_ccd
@@ -16,9 +22,10 @@ Install `tetra3rs` and the optional FITS reader with
 
 ### Extract stars and solve
 
-TESS stores the science pixels in extension 1. The slice removes readout
-columns and unused rows. The stars are narrow and the field is crowded, so
-we use a Gaussian width of 0.8 pixels and a high detection threshold.
+The first FITS extension contains the detector data. The slice selects the
+2048 × 2048 science pixels, excluding the readout columns. A Gaussian
+width of 0.8 pixels approximates the stellar profiles in this exposure.
+The high detection threshold selects bright sources in a crowded field.
 
 ```python
 from astropy.io import fits
@@ -41,19 +48,27 @@ if not result:
 print(f"RA {result.ra_deg:.3f}°, Dec {result.dec_deg:.3f}°, {result.num_matches} matches")
 ```
 
-Expect output close to this, with some variation in the match count across versions.
+The reference solution gives the following output. Match counts may vary by version.
 
 ```text
 RA 319.529°, Dec -41.107°, 317 matches
 ```
 
-![TESS detections, matched stars and a magnified view of the central region](../assets/tess-solve.png)
+![Full detector field and enlarged central region showing catalog matches around the image center](../assets/tess-solve.png)
 
-The circles mark matches among the measured centroids. This first pass uses a
-pinhole model. The [calibration tutorial](../tutorials/basic-solve.py)
-shows how fitting distortion improves the result.
+**Figure 1. Star identification in a TESS exposure.** The left panel plots
+9,936 measured source positions (gray points). Turquoise circles identify the
+317 sources matched to catalog stars. The right panel enlarges the region
+outlined in gold. The solution places the image center (gold cross) at
+**right ascension 319.529° and declination −41.107°**.
 
-### Convert a pixel to the sky and back
+The catalog contains a subset of the stars visible in the exposure. The
+solver uses the matched positions to estimate the orientation of a pinhole
+camera. The match count alone does not quantify pointing accuracy.
+The [calibration tutorial](../tutorials/basic-solve.py) compares the solution
+with the FITS header before and after fitting optical distortion.
+
+### Conversion between pixel and sky coordinates
 
 Coordinates are offsets from the [geometric center](../concepts/coordinates.md).
 A scalar sky position behind the camera returns `None`.
@@ -90,9 +105,11 @@ the center coordinates and match count. Rust takes the solve FOV in radians.
 --8<-- "examples/first_solve.rs"
 ```
 
-## Try your own camera
+## Application to other cameras
 
-Use your detector's science region, approximate horizontal field of view and
-observation epoch. Start with the [extractor defaults](../concepts/centroid-extraction.md)
-and [choose database scales](catalog.md#choose-a-database-scale) for your field.
+The detector crop, approximate horizontal field of view, and observation
+epoch must correspond to the exposure. The [extraction defaults](../concepts/centroid-extraction.md)
+provide initial settings. [Database scales](catalog.md#choose-a-database-scale)
+depend on the angular extent of the field.
+
 If the solve fails, check the [status guide](troubleshooting.md).

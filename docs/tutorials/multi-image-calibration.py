@@ -13,12 +13,14 @@
 # %% [markdown]
 # # Multi-image camera calibration
 #
-# **Can one camera model predict positions on a new field?** Fit the optics
-# of TESS camera 1, CCD 1 on nine sectors. Keep sector 17 out of every fit,
-# then solve it with the same model. Each exposure gets its own attitude.
+# This example evaluates a camera model on an independent star field.
+# Nine exposures from NASA’s Transiting Exoplanet Survey Satellite (TESS)
+# constrain a shared distortion model for Camera 1, CCD 1. Each exposure
+# has a separate attitude. Sector 17 is reserved for validation and excluded
+# from every fit.
 #
-# Use the ten FITS files from the tutorial setup. Run the cells in order.
-# The FITS sky coordinates enter only when we evaluate the solutions.
+# Run the cells in order using the ten FITS files from the tutorial setup.
+# The FITS sky coordinates serve only as a reference for evaluation.
 
 # %%
 from pathlib import Path
@@ -50,8 +52,8 @@ if missing:
 #
 # All frames use the same 2048 × 2048 crop. Reuse the extractor's scratch
 # buffers and retain only centroids, small preview images and WCS headers.
-# We use a narrow PSF for undersampled TESS stars and a high threshold to
-# isolate bright sources. The elongation limit admits short column bleeds.
+# A narrow PSF approximates the undersampled stellar profiles. A high
+# detection threshold selects bright sources. The elongation limit admits short column bleeds.
 # Check the estimated Gaussian widths before assuming the focus is stable.
 
 # %%
@@ -83,8 +85,8 @@ print(Table(rows=counts, names=["Sector", "Detections", "PSF sigma (px)"]))
 # across the detector. The initial 11.8° estimate describes the horizontal
 # field of the cropped CCD. On subsequent passes the model supplies the scale.
 #
-# Here we compare with the observed FITS pointing, so we leave the observer
-# velocity unset throughout. For an aberration-corrected attitude, pass each
+# The observer velocity remains unset for comparison with the apparent
+# pointing in the FITS header. For an aberration-corrected attitude, pass each
 # exposure's own barycentric velocity to every solve. Calibration reuses it.
 
 # %%
@@ -117,8 +119,8 @@ def solve(sector, model, radius, *, require_success=True):
 #
 # Pass the original centroid lists in exactly the same order as the solves.
 # A distorted field may fail in an early round. Calibration skips those
-# failures and we retry every sector with the next model. Require every
-# field to solve in the final evaluation.
+# failures. Each subsequent pass repeats the search on all training fields.
+# The final evaluation requires a solution for every field.
 # Each round fits a shared polynomial and refines the individual pointings.
 # The match radius is a fraction of field width. Tighten it as predictions
 # improve. Inspect inlier counts alongside the residuals because rejecting

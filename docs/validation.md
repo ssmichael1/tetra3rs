@@ -1,7 +1,8 @@
 # Performance and validation
 
-These results describe specific fixtures and settings on Apple Silicon.
-Measure your own fields and hardware before choosing a time budget.
+The following measurements characterize specific datasets and settings on
+Apple Silicon. Execution times depend on the hardware and the density
+of the observed field.
 
 ## Solve time
 
@@ -9,7 +10,8 @@ The following timings come from a development build based on `e3a4092`
 on macOS 27.2.1, before the 0.16.0 release.
 
 The [first solve](getting-started/quickstart.md) extracts 9,936 centroids
-from a 2048 × 2048 TESS image. The saved database occupies 20,396,415 bytes
+from a 2048 × 2048 image acquired by NASA’s Transiting Exoplanet Survey
+Satellite (TESS). The saved database occupies 20,396,415 bytes
 on disk. The table measures Python calls on the same detections, excluding
 file I/O, extraction and database generation. Each mode had one warm-up
 and 30 measured calls with CPython 3.15.2 and `gaia-catalog` 0.1.3.

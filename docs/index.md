@@ -8,19 +8,35 @@ Identify stars and recover a camera’s inertial pointing from a single exposure
 [![docs.rs](https://img.shields.io/docsrs/tetra3)](https://docs.rs/tetra3)
 [![License](https://img.shields.io/crates/l/tetra3)](https://github.com/ssmichael1/tetra3rs/blob/main/LICENSE)
 
-Start with pixels or measured star positions and an approximate horizontal
-field of view. The Rust solver and Python bindings return the attitude,
-catalog matches and a mapping between pixels and sky coordinates.
+tetra3rs is an astrometric plate solver written in Rust with Python bindings.
+It matches star positions in an image to a reference catalog to determine
+the camera’s orientation and the sky coordinates of each pixel.
+The solver requires an approximate horizontal field of view but no prior
+estimate of the pointing direction.
 
-[**Solve a TESS image**](getting-started/quickstart.md){ .md-button .md-button--primary }
+[**Plate solving example**](getting-started/quickstart.md){ .md-button .md-button--primary }
 [Python API](api/index.md){ .md-button }
 [Rust API](https://docs.rs/tetra3/){ .md-button }
 
-![Sector 1 star positions and matched catalog stars, with a detail around the image center](assets/tess-solve.png)
+## Identifying stars in a satellite exposure
 
-## Choose a workflow
+NASA’s Transiting Exoplanet Survey Satellite (TESS) monitors stellar brightness
+to detect planets passing in front of their host stars. Figure 1 shows how
+tetra3rs identifies stars in a single exposure from Sector 1 (Camera 1, CCD 1).
+The matched stars establish the sky coordinates of the image center
+independently of the pointing recorded in the image header.
 
-| Goal | Start here |
+![Full detector field and enlarged central region showing catalog matches around the image center](assets/tess-solve.png)
+
+**Figure 1. Star identification in a TESS exposure.** The left panel plots
+9,936 measured source positions (gray points). Turquoise circles identify the
+317 sources matched to catalog stars. The right panel enlarges the region
+outlined in gold. The solution places the image center (gold cross) at
+**right ascension 319.529° and declination −41.107°**.
+
+## Applications
+
+| Objective | Method |
 |---|---|
 | Process camera pixels | [Measure centroids](concepts/centroid-extraction.md) and [solve a field](guide/blind.md) |
 | Use existing star positions | [Check pixel coordinates](concepts/coordinates.md) and [choose a database](getting-started/catalog.md) |
@@ -36,8 +52,7 @@ catalog matches and a mapping between pixels and sky coordinates.
 
 ## Credits
 
-
-This project is based upon the **tetra3** / **cedar-solve** algorithms:
+The solver builds on the **tetra3** and **cedar-solve** algorithms.
 
 - **[cedar-solve](https://github.com/smroid/cedar-solve)** — Steven Rosenthal's Python plate solver
 - **[tetra3](https://github.com/esa/tetra3)** — the original Python implementation by Gustav Pettersson at ESA

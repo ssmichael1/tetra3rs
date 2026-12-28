@@ -1,11 +1,16 @@
 # Tutorials
 
-## Choose a workflow
+The tutorials use images from NASA’s Transiting Exoplanet Survey Satellite
+(TESS), which monitors stellar brightness to detect transiting exoplanets.
+Each sector corresponds to a different region of the sky observed with
+the same detector (Camera 1, CCD 1).
 
-| Tutorial | Input | What you will measure |
+## Experimental design
+
+| Tutorial | Input | Measurement |
 |---|---|---|
-| [Basic plate solving](basic-solve.py) | Sector 01 | How fitting distortion changes match scatter and agreement with the FITS header |
-| [Multi-image calibration](multi-image-calibration.py) | Ten sectors | How a model fitted to nine fields performs on the tenth |
+| [Basic plate solving](basic-solve.py) | Sector 01 | Match residuals and agreement with the FITS header before and after calibration |
+| [Multi-image calibration](multi-image-calibration.py) | Ten sectors | Prediction errors on a field excluded from calibration |
 
 Both pages show executed results. Zoom into the plots or click a legend
 entry to hide a layer. The source files use **Jupytext percent format**.

@@ -8,16 +8,32 @@
 [![Docs](https://img.shields.io/badge/docs-guide-blue)](https://tetra3rs.dev/)
 [![License](https://img.shields.io/crates/l/tetra3)](https://github.com/ssmichael1/tetra3rs/blob/main/LICENSE)
 
-tetra3rs returns an attitude quaternion, matched catalog stars, and a world coordinate
-system (WCS) for converting between pixels and sky coordinates. Start with a
-camera frame or measured star positions and an approximate horizontal field of
-view. No initial pointing estimate is required.
+tetra3rs is an astrometric plate solver written in Rust with Python bindings.
+It matches star positions in an image to a reference catalog to determine
+the camera’s orientation and the sky coordinates of each pixel.
+The solver requires an approximate horizontal field of view but no prior
+estimate of the pointing direction. The result includes an attitude quaternion,
+catalog identifications, and a world coordinate system (WCS).
 
 [Quick Start](https://tetra3rs.dev/getting-started/quickstart/) ·
 [Python API](https://tetra3rs.dev/api/) · [Rust API](https://docs.rs/tetra3) ·
 [Tutorials](https://tetra3rs.dev/tutorials/)
 
-![TESS Sector 1 detections and 317 catalog matches, with a detail of the center of the field](https://raw.githubusercontent.com/ssmichael1/tetra3rs/main/docs/assets/tess-solve.png)
+## Identifying stars in a satellite exposure
+
+NASA’s Transiting Exoplanet Survey Satellite (TESS) monitors stellar brightness
+to detect planets passing in front of their host stars. Figure 1 shows how
+tetra3rs identifies stars in a single exposure from Sector 1 (Camera 1, CCD 1).
+The matched stars establish the sky coordinates of the image center
+independently of the pointing recorded in the image header.
+
+![Full detector field and enlarged central region showing catalog matches around the image center](https://raw.githubusercontent.com/ssmichael1/tetra3rs/main/docs/assets/tess-solve.png)
+
+**Figure 1. Star identification in a TESS exposure.** The left panel plots
+9,936 measured source positions (gray points). Turquoise circles identify the
+317 sources matched to catalog stars. The right panel enlarges the region
+outlined in gold. The solution places the image center (gold cross) at
+**right ascension 319.529° and declination −41.107°**.
 
 > [!IMPORTANT]
 > **Alpha** — The API may change between releases. Check the
@@ -40,13 +56,13 @@ The Python package includes the Gaia DR3 and Hipparcos catalog through
 cargo add tetra3 --features image
 ```
 
-Omit `image` if you already have centroids. For bare-metal targets, see
+The `image` feature is optional for precomputed centroids. For bare-metal targets, see
 [building without the standard library](https://tetra3rs.dev/getting-started/installation/#no_std).
 
-## Solve a TESS image
+## Reproducing the TESS solution
 
-Download one exposure from NASA's Transiting Exoplanet Survey Satellite (TESS).
-Run the Python example from the same directory.
+Download the exposure shown in Figure 1 and run the Python example from
+the same directory.
 
 ```sh
 mkdir -p data/tess_same_ccd
@@ -74,21 +90,21 @@ if not result:
 print(f"RA {result.ra_deg:.3f}°, Dec {result.dec_deg:.3f}°, {result.num_matches} matches")
 ```
 
-On this exposure, the first pass gives approximately **RA 319.53°, Dec −41.11°**.
-The 44-column offset removes detector readout columns. The high detection
-threshold selects bright stars in this crowded field. For your own camera,
-start with the extractor defaults and adjust the field of view and epoch.
+The 44-column offset excludes detector readout columns. The detection
+threshold selects bright sources in this crowded field. The solver uses
+the measured positions and an approximate 12° field of view to estimate
+the pointing independently of the sky coordinates in the FITS header.
 
-The [Rust walkthrough](https://tetra3rs.dev/getting-started/quickstart/#rust)
-solves the same image. For a sequence, reuse the database and pass the last
-successful attitude as a hint.
+The [Rust example](https://tetra3rs.dev/getting-started/quickstart/#rust)
+processes the same exposure. For a sequence of exposures, the database
+can be reused and each attitude estimate can initialize the next solution.
 
 ## Capabilities
 
 - **Blind solving** builds four-star patterns and checks candidate attitudes
   against additional stars. Supply at least five usable centroids.
 - **Tracking** starts with as few as three matches and can fall back to blind
-  solving if the hint is stale.
+  solving if the initial estimate is inaccurate.
 - **Centroid extraction** detects stars on a smoothed frame and measures
   subpixel positions, covariance, and shape on the original pixels.
 - **Calibration** fits a shared camera model to one or more exposures using
@@ -116,7 +132,6 @@ covers development and tests.
 - [Interpret the verification score](https://tetra3rs.dev/concepts/algorithm/#interpreting-the-verification-score)
 
 ## Credits
-
 
 This project is based upon the **tetra3** / **cedar-solve** algorithms.
 

@@ -1,8 +1,14 @@
 # Centroid Extraction
 
-Before an image can be solved, its stars have to be found and located. `extract_centroids` (Rust: `extract_centroids_from_raw` / `extract_centroids_from_image`, behind the `image` feature) takes a grayscale image and returns a list of star centroids — sub-pixel position, flux, position uncertainty and shape — sorted brightest first and ready for `solve_from_centroids`.
+Centroid extraction estimates the subpixel position, flux, positional
+uncertainty, and shape of each detected source in a grayscale image.
+Python’s `extract_centroids` and the Rust functions `extract_centroids_from_raw`
+and `extract_centroids_from_image` return detections in decreasing order of
+brightness for `solve_from_centroids`. The Rust functions require the `image` feature.
 
-There is one pipeline and one parameter that really matters, `psf_sigma`: how wide a star is on your detector.
+The parameter `psf_sigma` specifies the approximate Gaussian width of the
+point spread function (PSF) in detector pixels. It sets the spatial scale
+for detection and measurement.
 
 ## Pipeline Overview
 
@@ -68,15 +74,15 @@ with the level and σ of step 2. Lit pixels are grouped into connected regions (
 
 ### What `sigma_threshold` means
 
-Because the threshold sits on the matched-filtered image, `sigma_threshold` is a cut on a **star's** signal-to-noise ratio — the significance of the whole star, all its pixels combined — not on any single pixel's. `sigma_threshold=5` keeps stars detected at 5σ or better.
+The extractor applies `sigma_threshold` to the matched-filter response.
+A value of 5 selects peaks at least five estimated noise standard deviations
+above the local background in the filtered image. The response combines
+signal from multiple pixels, so thresholds defined for individual raw
+pixels require recalibration.
 
-This makes the number comparable across cameras: 5σ is 5σ whether the star covers two pixels or twenty. It also means that a threshold tuned for an extractor that cuts on individual raw pixels does not carry over — the equivalent value here is smaller (for the TESS frames in the tutorials, 180 became 50).
-
-For plate solving you rarely want the faintest stars. The solver works from the brightest few dozen, and in a crowded field a high threshold (tens of σ) is a simple way to keep only stars that stand clear of their neighbours.
-
-`ExtractionResult.threshold` reports the threshold at a typical (median) block, in detection-image units. `ExtractionResult.background_sigma` reports the noise converted back to **raw-pixel** units; the conversion assumes uncorrelated pixel noise, so on resampled or compressed frames read it as an equivalent white-noise level.
-
-Regions larger than `max_pixels` (default 10,000) are dropped whole. These are satellite trails, horizon glow and stray-light blobs — and since results are sorted by brightness, such an object would otherwise be the *first* centroid handed to the solver.
+Blind identification uses the brightest detections to construct geometric
+patterns. In crowded fields, a higher threshold can reduce the number of
+faint or blended sources considered during the search.
 
 ## 4. Peaks
 
@@ -105,7 +111,7 @@ The window width is `psf_sigma`, but never less than 1 px — a narrower window 
 
 A star whose window does not fit inside the frame (closer than about `3 × psf_sigma` to an edge) is dropped, because a truncated window pulls the position toward the interior. `border_margin` widens that exclusion zone if you want one.
 
-### What a centroid carries
+### Centroid properties
 
 | Field | Meaning |
 |---|---|
@@ -202,9 +208,9 @@ print(result.psf_sigma_estimate)             # e.g. 0.8
 
 `psf_sigma_estimate` is the median width of the well-exposed, unsaturated stars in the frame (`None` if there are fewer than five). It is the width of a star *as sampled by the detector*, so it includes the pixel's own footprint: optics that deliver σ = 0.75 px measure about 0.80 px. That sampled width is what is in the image, and is the value to pass. Use the estimate as follows:
 
-- **Close to what you passed** — nothing to do.
-- **Clearly different** — pass the estimate as `psf_sigma` and extract again.
-- **About twice what you passed** — the estimate cannot see much beyond twice the window width, so it has hit its ceiling and the true value may be larger still. Double `psf_sigma` and look again.
+- **Agreement with the input width.** Retain the current value.
+- **Substantial discrepancy.** Repeat extraction with the estimated `psf_sigma`.
+- **Estimate near twice the input width.** The measurement window limits the estimate. Double `psf_sigma` and repeat extraction to test for a broader profile.
 
 The valid range is (0, 10] pixels.
 
@@ -307,7 +313,7 @@ Python keyword arguments of `extract_centroids` / `CentroidExtractor.extract`; t
 | `threads` (Python only) | None | Worker threads (None = all cores) |
 
 !!! tip "Example: TESS full-frame images"
-    TESS is undersampled (PSF σ ≈ 0.8 px), its fields are crowded, and its brightest stars saturate and bleed along columns:
+    Images from NASA’s Transiting Exoplanet Survey Satellite (TESS) have undersampled stellar profiles (PSF σ ≈ 0.8 px). In these crowded fields, bright stars can saturate the detector and bleed along columns.
 
     ```python
     result = tetra3rs.extract_centroids(

@@ -1,15 +1,16 @@
 # Distortion calibration
 
-If the center agrees with a reference field but stars near the edges miss
-systematically, fit a camera model. Keep the detector, crop, focus, binning
-and image orientation fixed across exposures. Choose fields with matches in
-the corners as well as near the center. Reserve a few frames to test the fit.
+Systematic residuals near the edges of the field can indicate optical
+distortion even when the image center agrees with a reference solution.
+A shared calibration requires consistent detector geometry, crop, focus,
+binning, and image orientation. Matches near the corners constrain the
+distortion at large radii. Independent exposures provide a test of the fit.
 
 ## Choose a model
 
 | Python option | Use when | Parameters |
 |---|---|---|
-| `model="polynomial"` | Distortion varies across an off-axis detector such as TESS | SIP-like terms of order 2–6. Start at 3 and increase only if held-out results improve. |
+| `model="polynomial"` | Distortion varies across an off-axis detector | SIP-like terms of order 2–6. Start at 3 and increase only if held-out results improve. |
 | `model="radial"` | A lens is well described by Brown–Conrady intrinsics | Radial coefficients k1–k3, tangential coefficients p1 and p2, optical center and focal scale |
 
 The projection offset and radial distortion center are separate. See

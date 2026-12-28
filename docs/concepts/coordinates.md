@@ -38,7 +38,7 @@ from astropy.io import fits
 
 header = fits.getheader("data/tess_same_ccd/sector01_cam1_ccd1.fits", ext=1)
 height, width = image.shape
-left, top = 44, 0  # TESS Quick Start crop. Use 0, 0 for an uncropped image.
+left, top = 44, 0  # Crop used in the plate solving example. Use 0, 0 for an uncropped image.
 crpix = [
     header["CRPIX1"] - left - (width + 1) / 2,
     header["CRPIX2"] - top - (height + 1) / 2,
@@ -79,8 +79,8 @@ geometric image center:
     `crpix` is the tangent-plane projection origin. The **optical axis** —
     where lens (radial/tangential) distortion is physically centered — is a
     separate quantity, carried by `RadialDistortion::center`. On mosaic
-    cameras (TESS, Kepler, …) the optical axis can lie far off the detector
-    (near a CCD corner), while `crpix` stays near the image center so the
+    cameras the optical axis may lie near a detector corner or outside
+    the detector entirely, while `crpix` stays near the image center so the
     solver's FOV-radius queries and pattern geometry remain valid. See the
     [camera model](camera-model.md) page.
 
