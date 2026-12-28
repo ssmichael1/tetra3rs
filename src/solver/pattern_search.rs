@@ -42,8 +42,7 @@ pub(super) struct Hypothesis<'a> {
     /// ICRS→camera rotation (proper; parity already folded in — see
     /// `vectors.parity_flip`).
     pub rotation: Matrix3<f32>,
-    /// FOV (radians) measured from the matched pattern — the scale the
-    /// refinement should lock to.
+    /// FOV (radians) measured from the matched pattern.
     pub fov: f32,
     /// Verification vectors for this candidate: brightness-ordered, parity
     /// applied, built either at the swept scale or (when the measured FOV

@@ -30,6 +30,8 @@ Each matched pattern also yields a *measured* FOV (from the ratio of catalog to 
 
 ### 5. Refinement and WCS Fit
 
+A four-star pattern can give a noisy scale, especially when the stars are close together. If the camera model includes distortion and its pixel scale agrees with the pattern scale to within `match_radius / 4` in relative terms, blind refinement keeps the camera scale. Otherwise it uses the pattern scale. Tracking always uses the camera scale.
+
 Refine the solution using *all* matched star pairs (not just the initial 4) via a constrained 3-DOF tangent-plane fit (rotation angle θ + CRVAL offset, pixel scale locked). The fit iterates internally: each pass re-fits the parameters, sigma-clips outliers, re-projects catalog stars, and re-matches centroids using the improved solution, stopping once the match set is stable. The solver then scores the refined attitude again using the measured RMSE with a floor of half a pixel. Tight clusters of matches generally stand out more clearly at this scale.
 
 The result is FITS-standard WCS output — a CD matrix and CRVAL reference point — allowing direct pixel↔sky coordinate conversions. The same normal equations give the solution's **attitude covariance**: `attitude_cov_rad2` is the 3×3 covariance of `[θ, ξ₀, η₀]` (roll, boresight tangent-plane offsets), `σ²·(JᵀJ)⁻¹` with `σ²` the residual variance over `2n − 3` degrees of freedom, and [Rust `solution.attitude_sigma_rad()` and Python `result.attitude_sigma_rad`](uncertainty.md) return the three 1σ values. When the solve was given an observer velocity, `observer_velocity_km_s` records it so `calibrate_camera` can apply the same aberration correction per image.

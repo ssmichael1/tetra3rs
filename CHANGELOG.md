@@ -17,6 +17,7 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 ### Fixed
 
+- Blind solves retain the calibrated pixel scale when the four-star estimate agrees, reducing pointing errors near the field edges. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
 - The centroid benchmark counts each detection once, reports resolved pairs separately, and shows median and p95 extraction times. ([#93](https://github.com/ssmichael1/tetra3rs/pull/93))
 - WCS refinement now fits the final star matches before reporting attitude, residuals, and covariance. ([#90](https://github.com/ssmichael1/tetra3rs/pull/90))
 - Multi-image calibration now returns an error when no distortion fit completes or successful solves split evenly on parity. With a strict majority, calibration still excludes images of the opposite parity. ([#88](https://github.com/ssmichael1/tetra3rs/pull/88))
