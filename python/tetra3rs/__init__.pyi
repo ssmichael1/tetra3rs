@@ -605,8 +605,8 @@ class Centroid:
     def cov(self) -> Optional[npt.NDArray[np.float64]]:
         """2x2 covariance of the centroid position, [[σx², σxy], [σxy, σy²]] in pixels².
 
-        The position uncertainty from the measured background noise (the
-        star's own photon noise is not included). None for centroids not
+        The position uncertainty from background noise and, with
+        gain_e_per_adu, stellar photon noise. None for centroids not
         produced by extraction.
         """
         ...
@@ -1259,6 +1259,8 @@ class CentroidExtractor:
         max_elongation: Optional[float] = 3.0,
         reject_hot_pixels: bool = True,
         detection_binning: Optional[int] = None,
+        gain_e_per_adu: Optional[float] = None,
+        fit_psf: bool = False,
         threads: Optional[int] = None,
     ) -> ExtractionResult:
         """Extract star centroids from a 2D image array, reusing this
@@ -1308,6 +1310,9 @@ class CentroidExtractor:
                 its four neighbours inside a star's window as their mean, so a hot
                 pixel on or beside a star neither shifts nor hides it. Turn off for
                 severely undersampled data (PSF FWHM below ~1.2 px). Default True.
+            gain_e_per_adu: Positive electrons per count for source shot noise.
+            fit_psf: Refine clean positions and fluxes with a pixel-integrated
+                Gaussian of fixed width psf_sigma. Defaults to False.
             detection_binning: 1 detects at full resolution, 2 on the frame
                 binned 2x2 (about twice as fast overall; costs roughly a tenth of
                 the detection signal-to-noise for a PSF sigma >= 1.25 px and
@@ -1339,6 +1344,8 @@ def extract_centroids(
     max_elongation: Optional[float] = 3.0,
     reject_hot_pixels: bool = True,
     detection_binning: Optional[int] = None,
+    gain_e_per_adu: Optional[float] = None,
+    fit_psf: bool = False,
     threads: Optional[int] = None,
 ) -> ExtractionResult:
     """Extract star centroids from a 2D image array.
@@ -1394,6 +1401,9 @@ def extract_centroids(
             its four neighbours inside a star's window as their mean, so a hot
             pixel on or beside a star neither shifts nor hides it. Turn off for
             severely undersampled data (PSF FWHM below ~1.2 px). Default True.
+        gain_e_per_adu: Positive electrons per count for source shot noise.
+        fit_psf: Refine clean positions and fluxes with a pixel-integrated
+            Gaussian of fixed width psf_sigma. Defaults to False.
         detection_binning: 1 detects at full resolution, 2 on the frame
             binned 2x2 (about twice as fast overall; costs roughly a tenth of
             the detection signal-to-noise for a PSF sigma >= 1.25 px and

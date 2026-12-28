@@ -3,9 +3,8 @@
 //! After the initial 4-star pattern match provides a seed rotation via SVD (Wahba's problem),
 //! this module refines the solution by fitting 3 parameters per image:
 //! **rotation angle θ** and **tangent-plane offset (dξ₀, dη₀)**, with the pixel
-//! scale locked by the caller — the LIS path locks it to the pattern-match
-//! refined FOV (robust to a wrong focal-length estimate), while the tracking
-//! path locks it to the CameraModel's 1/f.
+//! scale locked by the caller. Tracking uses the camera scale. Blind solving
+//! uses the pattern scale unless a distortion model supplies a consistent scale.
 //!
 //! This constrained approach (vs. the full 6-DOF CD matrix fit) avoids degeneracy
 //! between the linear part of the distortion polynomial and the per-image attitude,

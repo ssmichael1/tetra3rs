@@ -76,6 +76,12 @@ fn validate(cfg: &CentroidExtractionConfig, w: usize, h: usize) -> Result<usize>
             cfg.psf_sigma
         ));
     }
+    if cfg
+        .gain_e_per_adu
+        .is_some_and(|g| !g.is_finite() || g <= 0.0)
+    {
+        return bad("gain_e_per_adu must be finite and positive".into());
+    }
     if cfg.bg_block_size == 0 {
         return bad("bg_block_size must be >= 1".into());
     }
@@ -320,6 +326,7 @@ pub(super) fn extract(
 struct RegionScratch {
     peaks: Vec<(f32, u32, u32)>,
     accepted: Vec<(f64, f64)>,
+    weights: Vec<f64>,
 }
 
 /// One accepted detection.
@@ -423,7 +430,11 @@ impl Ctx<'_> {
     /// one must prove it is a separate source and not noise or PSF
     /// structure riding on a neighbour's wing.
     fn region(&self, region_runs: &[u32], scratch: &mut RegionScratch, out: &mut Vec<Star>) {
-        let RegionScratch { peaks, accepted } = scratch;
+        let RegionScratch {
+            peaks,
+            accepted,
+            weights,
+        } = scratch;
         let (w, h, cfg) = (self.w, self.h, self.cfg);
         let extent = self.regions.extent(region_runs);
         if extent.npix * self.b * self.b > cfg.max_pixels {
@@ -485,7 +496,7 @@ impl Ctx<'_> {
         accepted.clear();
         if let Some(p) = primary {
             accepted.push((p.x, p.y));
-            out.extend(self.finish(&p, sigma_raw));
+            out.extend(self.finish(&p, sigma_raw, weights));
         }
 
         // ── Fainter peaks ──
@@ -516,7 +527,7 @@ impl Ctx<'_> {
                 continue;
             }
             accepted.push((m.x, m.y));
-            out.extend(self.finish(&m, sigma_raw));
+            out.extend(self.finish(&m, sigma_raw, weights));
         }
     }
 
@@ -541,7 +552,7 @@ impl Ctx<'_> {
         &self,
         (x, y): (f64, f64),
         flux: f64,
-        var: (f64, f64),
+        cov: [[f64; 2]; 2],
         shape: [f64; 3],
     ) -> Centroid {
         let (cx, cy) = ((self.w - 1) as f64 / 2.0, (self.h - 1) as f64 / 2.0);
@@ -549,10 +560,7 @@ impl Ctx<'_> {
             x: (x - cx) as f32,
             y: (y - cy) as f32,
             mass: Some(flux as f32),
-            cov: Some(crate::Matrix2::new([
-                [var.0 as f32, 0.0],
-                [0.0, var.1 as f32],
-            ])),
+            cov: Some(crate::Matrix2::new(cov.map(|row| row.map(|v| v as f32)))),
             shape: Some(crate::Matrix2::new([
                 [shape[0] as f32, shape[2] as f32],
                 [shape[2] as f32, shape[1] as f32],
@@ -562,7 +570,7 @@ impl Ctx<'_> {
 
     /// Apply the shape and border gates to a windowed measurement and turn
     /// it into a star.
-    fn finish(&self, m: &Measurement, sigma_raw: f64) -> Option<Star> {
+    fn finish(&self, m: &Measurement, sigma_raw: f64, weights: &mut Vec<f64>) -> Option<Star> {
         let s2 = self.win.sigma2;
         if !self.in_frame(m.x, m.y) {
             return None;
@@ -586,8 +594,42 @@ impl Ctx<'_> {
         // Width estimate from stars the window resolves comfortably.
         let psf_sigma = (snr >= PSF_ESTIMATE_MIN_SNR && m.mean_var() < 0.75 * s2)
             .then(|| (0.5 * (shape[0] + shape[1])).sqrt() as f32);
+        let gain = self.cfg.gain_e_per_adu;
+        if self.cfg.fit_psf && m.converged && !m.repaired {
+            let sigma = self.cfg.psf_sigma as f64;
+            // Windowed flux assumes a matched Gaussian. A window of variance
+            // s2 collects s2/(s2 + source_variance) of the flux, then the
+            // matched normalization doubles it. Correct this approximation
+            // for the one-pixel window floor and the pixel box (variance 1/12).
+            let initial_flux = m.flux * (s2 + sigma * sigma + 1.0 / 12.0) / (2.0 * s2);
+            if let Some(f) = super::psf::fit(
+                self.raw,
+                (self.w, self.h),
+                (m.x, m.y, initial_flux),
+                sigma,
+                sigma_raw,
+                gain,
+                weights,
+            )
+            .filter(|f| {
+                self.in_frame(f.x, f.y)
+                    && (f.flux as f32).is_finite()
+                    && f.cov.iter().flatten().all(|&v| (v as f32).is_finite())
+            }) {
+                return Some(Star {
+                    centroid: self.centroid((f.x, f.y), f.flux, f.cov, shape),
+                    psf_sigma,
+                });
+            }
+        }
+        let (vx, vy) = gain.map_or((0., 0.), |g| self.win.shot_noise(m, g));
         Some(Star {
-            centroid: self.centroid((m.x, m.y), m.flux, (var * m.var_x, var * m.var_y), shape),
+            centroid: self.centroid(
+                (m.x, m.y),
+                m.flux,
+                [[(var + vx) * m.var_x, 0.0], [0.0, (var + vy) * m.var_y]],
+                shape,
+            ),
             psf_sigma,
         })
     }
@@ -651,12 +693,15 @@ impl Ctx<'_> {
         }
         // Var(Σ d·(x − x̄)) / s0² with independent pixel noise.
         let v = sigma_raw * sigma_raw / (s0 * s0);
+        // For a center of mass the Poisson term is the measured
+        // second moment divided by the detected electron count.
+        let shot = self.cfg.gain_e_per_adu.map_or(0., |g| 1. / (g * s0));
         let var = (
-            v * (nxx - 2.0 * mx * nx + n * mx * mx),
-            v * (nyy - 2.0 * my * ny + n * my * my),
+            shot * shape[0].max(0.) + v * (nxx - 2.0 * mx * nx + n * mx * mx),
+            shot * shape[1].max(0.) + v * (nyy - 2.0 * my * ny + n * my * my),
         );
         Some(Star {
-            centroid: self.centroid((x, y), s0, var, shape),
+            centroid: self.centroid((x, y), s0, [[var.0, 0.0], [0.0, var.1]], shape),
             psf_sigma: None,
         })
     }

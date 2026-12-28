@@ -51,6 +51,32 @@ impl Window {
         }
     }
 
+    /// Effective additional per-pixel variance for each axis. With source
+    /// signal A*w, the centroid noise sum Σ w² dx² picks up a term
+    /// A/gain * Σ w³ dx². Both sums separate into two short 1-D sums.
+    pub(super) fn shot_noise(&self, m: &Measurement, gain: f64) -> (f64, f64) {
+        let sums = |center: f64| {
+            let shift = center - center.round();
+            let mut weights = [0.0; WIN_MAX];
+            self.weights(shift, &mut weights);
+            let (mut s, mut s2, mut s3, mut d2, mut d3) = (0., 0., 0., 0., 0.);
+            for j in -self.r..=self.r {
+                let w = weights[(j + self.r) as usize] as f64;
+                let d = j as f64 - shift;
+                s += w;
+                s2 += w * w;
+                s3 += w * w * w;
+                d2 += w * w * d * d;
+                d3 += w * w * w * d * d;
+            }
+            (s, s3 / s2, d3 / d2)
+        };
+        let (sx, rx, dx) = sums(m.x);
+        let (sy, ry, dy) = sums(m.y);
+        let peak_variance = m.flux / (sx * sy * gain);
+        (peak_variance * dx * ry, peak_variance * dy * rx)
+    }
+
     /// Weights `exp(−(j − f)²/2σ²)` for the integer offsets `j = −r..=r`
     /// from the window's center pixel and a sub-pixel shift `f`, into
     /// `out[..2r + 1]`. `(j − f)² = j² − 2jf + f²`, so each weight is the

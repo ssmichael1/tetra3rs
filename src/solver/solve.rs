@@ -35,10 +35,7 @@ use super::preprocess::{
 };
 use super::verify::VerifyStage;
 use super::wcs_refine;
-use super::{
-    pixel_scale_from_fov, Solution, SolveConfig, SolveFailure, SolveResult, SolveStatus,
-    SolverDatabase,
-};
+use super::{Solution, SolveConfig, SolveFailure, SolveResult, SolveStatus, SolverDatabase};
 
 #[cfg(feature = "profile")]
 use crate::solver::profiling::{self, buckets};
@@ -354,15 +351,6 @@ impl SolverDatabase {
         );
 
         // ── WCS TAN-projection refinement ──
-        // The refinement locks its pixel scale to the
-        // pattern-match refined FOV, NOT the camera model's focal
-        // length — deliberately asymmetric with the tracking path
-        // (which trusts the model's 1/f). Lost-in-space must stay
-        // robust to a wrong focal-length estimate; the pattern
-        // match measures the true scale, and the model's f is only
-        // a search seed here. Fewer than 4 surviving matches → try
-        // next candidate.
-        let ps_fov = pixel_scale_from_fov(config.image_width(), fov as f64);
         let mut result = self.refine_and_finalize(
             &h.rotation,
             &current_matches,
@@ -372,7 +360,7 @@ impl SolverDatabase {
             config,
             h.vectors.parity_flip,
             fov,
-            ps_fov,
+            config.blind_pixel_scale(fov),
             match_centroid_count,
             4,
             prob_mismatch,
@@ -404,18 +392,11 @@ impl SolverDatabase {
         // absent from the catalog) from a lucky false one. σ is floored at
         // half a pixel (the refinement's own adaptive-radius floor is
         // 2.5 px ≈ 5σ).
-        // The refinement was locked to the candidate's measured
-        // scale (`ps_fov`), but the hypothesis vectors may still
-        // sit at the *swept* scale when the search skipped its
-        // rebuild (mismatch ≤ 0.25·match_radius). That slack is
-        // harmless at the coarse search radius, not at the
-        // tightened re-verify σ below (floored at half a pixel):
-        // the edge residual ε·r reaches ~7 px on a 4096 px frame,
-        // silently dropping true edge matches from the acceptance
-        // statistic. The typed vectors carry their scale, so
-        // rebuild exactly when it differs — only pre-gated
-        // candidates reach here, so the cost is negligible.
-        let reverify_vectors: CentroidVectors<'_> = if h.vectors.pixel_scale == ps_fov as f32 {
+        // The search vectors may use the swept or measured scale. Even
+        // differences tolerated by coarse verification can shift edge stars
+        // by several pixels. Rebuild at the actual locked refinement scale.
+        let ps_refined = result.camera_model.pixel_scale() as f32;
+        let reverify_vectors: CentroidVectors<'_> = if h.vectors.pixel_scale == ps_refined {
             h.vectors
         } else {
             let sign = if h.vectors.parity_flip { -1.0f32 } else { 1.0 };
@@ -423,15 +404,14 @@ impl SolverDatabase {
             ctx.reverify_buf.extend(
                 sorted_indices
                     .iter()
-                    .map(|&i| unit_vector_from_pixels(&centroids[i], ps_fov as f32, sign)),
+                    .map(|&i| unit_vector_from_pixels(&centroids[i], ps_refined, sign)),
             );
             CentroidVectors {
-                pixel_scale: ps_fov as f32,
+                pixel_scale: ps_refined,
                 parity_flip: h.vectors.parity_flip,
                 data: &ctx.reverify_buf,
             }
         };
-        let ps_refined = (1.0 / result.camera_model.focal_length_px) as f32;
         let sigma_refined = result.rmse_rad.max(REFINED_SIGMA_FLOOR_PX * ps_refined);
         let (refined_matches, p_refined) = self.verify_attitude(
             &refined_rotation,

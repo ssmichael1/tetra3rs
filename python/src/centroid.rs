@@ -75,8 +75,8 @@ impl PyCentroid {
 
     /// 2x2 covariance of the centroid position as a numpy array,
     /// [[σx², σxy], [σxy, σy²]] in pixels² — the position uncertainty from
-    /// the measured background noise (the star's own photon noise is not
-    /// included). None for centroids not produced by extraction.
+    /// background noise and, with gain_e_per_adu, stellar photon noise.
+    /// None for centroids not produced by extraction.
     #[getter]
     fn cov<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
         self.inner.cov.map(|m| matrix2_to_numpy(py, &m))

@@ -546,6 +546,22 @@ impl SolveConfig {
         self.camera_model.fov_rad() as f32
     }
 
+    fn blind_pixel_scale(&self, fov: f32) -> f64 {
+        // A short quad can give a noisy scale even when its identification
+        // is correct. Keep the distortion model's scale if it agrees with
+        // the quad within the search's vector-reuse tolerance. A plain
+        // FOV seed or a discrepant focal length must not constrain a solve.
+        let measured = pixel_scale_from_fov(self.image_width(), fov as f64);
+        let model = self.camera_model.pixel_scale();
+        if !self.camera_model.distortion.is_none()
+            && (model / measured - 1.0).abs() <= 0.25 * self.match_radius as f64
+        {
+            model
+        } else {
+            measured
+        }
+    }
+
     /// Image width in pixels (from the camera model).
     pub fn image_width(&self) -> u32 {
         self.camera_model.image_width
@@ -792,6 +808,24 @@ pub(crate) fn pixel_scale_from_fov(image_width: u32, fov_rad: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blind_scale_requires_distortion_and_agreement_with_the_quad() {
+        let mut config = SolveConfig::new(0.2, 2048, 2048);
+        config.match_radius = 0.002;
+        let close = 0.20008_f32;
+        let far = 0.202_f32;
+        let measured = |fov: f32| pixel_scale_from_fov(2048, fov as f64);
+        assert_eq!(config.blind_pixel_scale(close), measured(close));
+
+        config.camera_model.distortion =
+            crate::Distortion::Radial(crate::RadialDistortion::new(-1e-9, 0.0, 0.0));
+        assert_eq!(
+            config.blind_pixel_scale(close),
+            config.camera_model.pixel_scale()
+        );
+        assert_eq!(config.blind_pixel_scale(far), measured(far));
+    }
 
     #[test]
     fn generate_config_validate_accepts_default() {

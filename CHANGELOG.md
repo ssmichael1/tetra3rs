@@ -7,14 +7,17 @@ Only recent releases are listed. Older entries are in this file's git history (`
 ### Added
 
 - Blind solving can try the brightest centroids first and retry with all detections within the same time and pattern budgets. ([#95](https://github.com/ssmichael1/tetra3rs/pull/95))
+- Centroid extraction accepts `gain_e_per_adu` for photon noise and `fit_psf` for pixel-integrated Gaussian refinement. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
 
 ### Changed
 
+- **Breaking:** Rust callers using exhaustive `CentroidExtractionConfig` literals must add `gain_e_per_adu: None` and `fit_psf: false` or use `..Default::default()`. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
 - The README and guides now include runnable TESS examples in Rust and Python, and the Jupyter tutorials use percent-format Python files. ([#98](https://github.com/ssmichael1/tetra3rs/pull/98))
 - Centroid extraction reuses Python conversion buffers, batches regions, skips repeated hot-pixel checks and partially sorts capped results. ([#96](https://github.com/ssmichael1/tetra3rs/pull/96))
 
 ### Fixed
 
+- Blind solves retain the calibrated pixel scale when the four-star estimate agrees, reducing pointing errors near the field edges. ([#97](https://github.com/ssmichael1/tetra3rs/pull/97))
 - The centroid benchmark counts each detection once, reports resolved pairs separately, and shows median and p95 extraction times. ([#93](https://github.com/ssmichael1/tetra3rs/pull/93))
 - WCS refinement now fits the final star matches before reporting attitude, residuals, and covariance. ([#90](https://github.com/ssmichael1/tetra3rs/pull/90))
 - Multi-image calibration now returns an error when no distortion fit completes or successful solves split evenly on parity. With a strict majority, calibration still excludes images of the opposite parity. ([#88](https://github.com/ssmichael1/tetra3rs/pull/88))
