@@ -12,20 +12,22 @@ theme:
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: brown
-      accent: amber
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: brown
-      accent: amber
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
   features:
     - content.code.copy
+    - content.tabs.link
+    - navigation.footer
     - navigation.instant
     - navigation.tabs
     - navigation.tabs.sticky
@@ -38,6 +40,8 @@ theme:
 
 markdown_extensions:
   - admonition
+  - pymdownx.snippets:
+      check_paths: true
   - pymdownx.details
   - pymdownx.superfences
   - pymdownx.highlight:
@@ -86,6 +90,7 @@ plugins:
       # `::: module.Name` directives for pandoc divs and, when pandoc is
       # installed, runs it and prints an "unclosed Div" warning per page.
       # `ignore` is checked before that probe from mkdocs-jupyter 0.26.3.
+      include: ["tutorials/*.py"]
       ignore: ["*.md"]
       execute: true
       # Fail the build when a notebook cell raises (the default renders the
@@ -98,21 +103,27 @@ nav:
   - Home: index.md
   - Getting Started:
       - Installation: getting-started/installation.md
-      - Star Catalog: getting-started/catalog.md
-      - Quick Start: getting-started/quickstart.md
-      - Logging: getting-started/logging.md
-  - Concepts:
-      - Algorithm Overview: concepts/algorithm.md
+      - Your First Plate Solve: getting-started/quickstart.md
+      - Star Catalogs and Databases: getting-started/catalog.md
+      - Troubleshooting: getting-started/troubleshooting.md
+  - User Guide:
       - Centroid Extraction: concepts/centroid-extraction.md
-      - Coordinate Conventions: concepts/coordinates.md
       - Camera Model: concepts/camera-model.md
+      - Blind Solving: guide/blind.md
+      - Tracking Mode: concepts/tracking.md
+      - Distortion Calibration: guide/calibration.md
       - WCS Output: concepts/wcs.md
       - Stellar Aberration: concepts/aberration.md
-      - Tracking Mode: concepts/tracking.md
+      - Logging: getting-started/logging.md
+  - Concepts:
+      - Coordinate Conventions: concepts/coordinates.md
+      - Algorithm and Verification: concepts/algorithm.md
+      - Uncertainty and Covariance: concepts/uncertainty.md
+  - Validation: validation.md
   - Tutorials:
       - tutorials/index.md
-      - Basic Plate Solving: tutorials/basic-solve.ipynb
-      - Multi-Image Calibration: tutorials/multi-image-calibration.ipynb
+      - Basic Plate Solving: tutorials/basic-solve.py
+      - Multi-Image Calibration: tutorials/multi-image-calibration.py
   - API Reference:
       - Overview: api/index.md
       - SolverDatabase: api/solver-database.md
@@ -122,3 +133,4 @@ nav:
       - Centroid Extraction: api/extraction.md
       - Distortion Models: api/distortion.md
       - Functions: api/functions.md
+      - Rust API: https://docs.rs/tetra3/

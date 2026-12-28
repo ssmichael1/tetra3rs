@@ -63,7 +63,7 @@ Without `std` there is no file I/O: load databases and camera models with `from_
 
 tetra3rs solves against a merged Gaia DR3 + Hipparcos catalog. Python users get this bundled automatically via the [`gaia-catalog`](https://pypi.org/project/gaia-catalog/) PyPI package — no setup needed. Rust users (and Python users who want a deeper magnitude limit) can download a pre-built binary or generate their own.
 
-See [Star Catalog](catalog.md) for the pre-built download, custom-mag-limit scripts (ESA TAP up to G ≲ 10, Flatiron flathub for fainter), and the Hipparcos bright-star merge.
+See [Star Catalog](catalog.md) for the pre-built download, custom-mag-limit scripts, and the Hipparcos bright-star merge.
 
 !!! note
     The catalog is also downloaded automatically when running the Rust integration tests (`cargo test --features image`).

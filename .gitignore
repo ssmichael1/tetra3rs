@@ -16,8 +16,8 @@ dist/
 *.fits
 *.tiff
 *.png
+!docs/assets/tess-solve.png
 *.ipynb
-!docs/tutorials/*.ipynb
 
 # IDE / Editor
 .vscode/
