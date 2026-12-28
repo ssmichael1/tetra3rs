@@ -4,6 +4,10 @@ Only recent releases are listed. Older entries are in this file's git history (`
 
 ## Unreleased
 
+### Added
+
+- Blind solving can try the brightest centroids first and retry with all detections within the same time and pattern budgets. ([#95](https://github.com/ssmichael1/tetra3rs/pull/95))
+
 ### Fixed
 
 - The centroid benchmark counts each detection once, reports resolved pairs separately, and shows median and p95 extraction times. ([#93](https://github.com/ssmichael1/tetra3rs/pull/93))

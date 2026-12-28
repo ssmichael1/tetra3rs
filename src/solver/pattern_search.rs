@@ -61,8 +61,6 @@ pub(super) struct PatternSearch<'a> {
     config: &'a SolveConfig,
     /// Preprocessed centroids (CRPIX-subtracted, undistorted, in pixels).
     centroids: &'a [Centroid],
-    /// Brightness-sorted centroid index order.
-    sorted_indices: &'a [usize],
     /// Catalog unit vectors as seen by this solve.
     star_vectors: StarVectors<'a>,
     t0: Instant,
@@ -79,7 +77,6 @@ impl<'a> PatternSearch<'a> {
     pub(super) fn new(
         db: &'a SolverDatabase,
         centroids: &'a [Centroid],
-        sorted_indices: &'a [usize],
         config: &'a SolveConfig,
         star_vectors: StarVectors<'a>,
         t0: Instant,
@@ -94,7 +91,6 @@ impl<'a> PatternSearch<'a> {
             db,
             config,
             centroids,
-            sorted_indices,
             star_vectors,
             t0,
             fov_values,
@@ -102,12 +98,14 @@ impl<'a> PatternSearch<'a> {
         }
     }
 
-    /// Run the search: sweep the FOV values, enumerate patterns, and hand
+    /// Search a brightness-ordered index slice. Repeated calls share the
+    /// elapsed-time and pattern budgets. Sweep the FOV values, enumerate patterns, and hand
     /// every ratio-passing candidate to `on_hypothesis`. Returns the first
     /// solution the callback accepts, or the failure status of the
     /// exhausted search (`Timeout` if a budget tripped first).
     pub(super) fn run(
         &mut self,
+        sorted_indices: &[usize],
         on_hypothesis: &mut dyn FnMut(&Hypothesis<'_>) -> Option<Solution>,
     ) -> SolveResult {
         let t0 = self.t0;
@@ -147,7 +145,7 @@ impl<'a> PatternSearch<'a> {
             }
 
             debug!("Trying FOV = {:.3}°", fov_try.to_degrees());
-            match self.pass_at_fov(fov_try, on_hypothesis) {
+            match self.pass_at_fov(fov_try, sorted_indices, on_hypothesis) {
                 Ok(solution) => return Ok(solution),
                 // TooFew here means cluster-buster thinning left fewer than 4
                 // pattern centroids. The thinning separation scales with the
@@ -164,11 +162,11 @@ impl<'a> PatternSearch<'a> {
     fn pass_at_fov(
         &mut self,
         fov_estimate: f32,
+        sorted_indices: &[usize],
         on_hypothesis: &mut dyn FnMut(&Hypothesis<'_>) -> Option<Solution>,
     ) -> Result<Solution, SolveStatus> {
         let config = self.config;
         let centroids = self.centroids;
-        let sorted_indices = self.sorted_indices;
         let star_vectors = self.star_vectors;
         let t0 = self.t0;
 
