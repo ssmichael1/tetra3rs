@@ -216,6 +216,47 @@ class TestSolveFromCentroids:
         assert result.status == "invalid_config"
         assert result.solve_time_ms < 100.0
 
+    def test_adaptive_brightness_order_and_retry(self, skyview_db):
+        opts = dict(fov_estimate_deg=10.0, image_shape=(2048, 2048))
+        stars = skyview_db.cone_search(83.0, -1.0, 10.0)
+        f_px = 1024.0 / math.tan(math.radians(5.0))
+        good = project_stars_tan(stars[:50], 83.0, -1.0, f_px, 2048)
+        # Force both preprocessing and brightness sorting to change indices.
+        frame = [tetra3rs.Centroid(math.nan, 0.0, 100.0), *reversed(good)]
+        order = sorted(range(1, len(frame)), key=lambda i: -frame[i].brightness)
+        solve = skyview_db.solve_from_centroids
+        prefix = solve([frame[i] for i in order[:12]], **opts)
+        first = solve(frame, initial_centroid_limit=12, **opts)
+        assert prefix and first
+        np.testing.assert_array_equal(first.matched_catalog_ids, prefix.matched_catalog_ids)
+        np.testing.assert_array_equal(
+            first.matched_centroids, np.array(order)[prefix.matched_centroids]
+        )
+
+        # A tight cluster of bright false detections cannot form a pattern.
+        cluster = [tetra3rs.Centroid(float(i), 0.0, 50.0) for i in range(5)]
+        assert solve(cluster, **opts).status == "too_few"
+        full = solve(cluster + frame, **opts)
+        retry = solve(cluster + frame, initial_centroid_limit=5, **opts)
+        assert retry and full
+        np.testing.assert_array_equal(retry.matched_centroids, full.matched_centroids)
+        np.testing.assert_array_equal(retry.matched_catalog_ids, full.matched_catalog_ids)
+        assert solve(frame, initial_centroid_limit=4, **opts).status == "invalid_config"
+
+    def test_adaptive_pattern_budget_is_shared(self, skyview_db):
+        # All points survive thinning. Each search fits separately in a
+        # 15-pattern budget, but together they need C(5,4) + C(6,4) = 20.
+        frame = np.array([
+            [-817., -714.], [271., -719.], [888., 451.],
+            [-245., -32.], [-661., 803.], [103., 732.],
+        ])
+        opts = dict(fov_estimate_deg=10.0, image_shape=(2048, 2048),
+                    max_patterns_checked=15, solve_timeout_ms=None)
+        solve = skyview_db.solve_from_centroids
+        assert solve(frame, **opts).status == "no_match"
+        assert solve(frame, initial_centroid_limit=6, **opts).status == "no_match"
+        assert solve(frame, initial_centroid_limit=5, **opts).status == "timeout"
+
     def test_pattern_budget_reports_timeout(self, skyview_db):
         """A field of random centroids never matches; a small
         max_patterns_checked ends the search deterministically with 'timeout'

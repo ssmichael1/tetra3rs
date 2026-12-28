@@ -752,6 +752,8 @@ class SolverDatabase:
         hint_uncertainty_deg: Optional[float] = None,
         hint_uncertainty_rad: Optional[float] = None,
         strict_hint: bool = False,
+        *,
+        initial_centroid_limit: Optional[int] = None,
     ) -> Union[SolveResult, SolveFailure]:
         """Solve for camera attitude given star centroids.
 
@@ -765,7 +767,7 @@ class SolverDatabase:
           ``max_patterns_checked``,
           ``observer_velocity_km_s``.
         * **Lost-in-space only:** ``fov_max_error_*``, ``match_max_error``,
-          ``pattern_checking_stars``.
+          ``pattern_checking_stars``, ``initial_centroid_limit``.
         * **Tracking only** (ignored unless ``attitude_hint`` is set):
           ``attitude_hint``, ``hint_uncertainty_*``, ``strict_hint``.
 
@@ -848,6 +850,11 @@ class SolverDatabase:
                 if neither is set. Used to size the catalog cone search and
                 the initial pixel match radius. Ignored unless ``attitude_hint``
                 is set.
+            initial_centroid_limit: Optional brightest usable centroid count (at
+                least 5) for a first lost-in-space attempt, including verification
+                and refinement. On no match or too few stars, retry with all
+                centroids within the same budgets. Indices refer to the original
+                input. Tracking always uses the full set. Default None.
             strict_hint: If True, do not fall back to lost-in-space if the
                 hinted solve fails. Default False. Ignored unless
                 ``attitude_hint`` is set.
