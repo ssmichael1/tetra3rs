@@ -85,3 +85,15 @@ def test_fit_preserves_saturated_centers_and_thread_order():
 
     assert values(1, False, 500) == values(4, True, 500)
     assert values(1, True, None) == values(4, True, None)
+
+
+@pytest.mark.parametrize("sigma, limit", [(0.65, 0.0041), (1.5, 0.0095)])
+def test_fast_fit_retains_precision_and_noise_scale(sigma, limit):
+    image, truth = scene(sigma, 30000, poisson=True, side=20)
+    rms, normalized = residuals(
+        image, truth, psf_sigma=sigma, gain_e_per_adu=1, fit_psf=True
+    )
+    # The narrow PSF uses a wider measurement window. Treating its
+    # windowed flux as a matched estimate overstates the shot noise.
+    assert rms < limit
+    assert 0.88 < normalized < 1.08

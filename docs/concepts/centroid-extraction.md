@@ -135,7 +135,12 @@ For isolated, undersampled stars, try `fit_psf=True` with a calibrated
 `psf_sigma` in raw pixels. The fit integrates a circular Gaussian over each
 pixel and solves for position, total flux and a constant background. The
 width stays fixed. When supplied, gain also sets the shot-noise weights
-using the predicted signal. The fitted covariance accounts for uncertainty
+using the initial windowed position and a flux estimate corrected for the
+window width and pixel size. The fit holds these weights fixed during one
+or two position corrections. Narrow profiles (σ below one pixel) get both
+corrections. Missing pixels or unusually large corrections trigger a fresh
+iterative fit that updates the weights as the model changes.
+The fitted covariance accounts for uncertainty
 in the flux and background. Shape still comes from the windowed moments.
 
 This extra fit runs before brightness truncation and can be expensive in
